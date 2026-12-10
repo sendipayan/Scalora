@@ -1,23 +1,31 @@
+#include <CLI/CLI.hpp>
 #include <iostream>
-#include <string>
 
-int main(int argc, char* argv[]) {
+int main(int argc, char** argv) {
+    CLI::App app{"Scalora: find how many users your server can hold"};
+    app.require_subcommand(1);          // must give exactly one command
 
-    if (argc < 2) {
-        std::cerr << "Usage: scalora-engine <project-path>\n";
-        return 1;
+    int  port = 0;
+    int  interval_ms = 1000;
+    bool json = false;
+
+    auto* watch = app.add_subcommand("watch", "Sample memory and CPU of a port's process");
+
+    watch->add_option("--port", port, "Port to inspect")
+         ->required()
+         ->check(CLI::Range(1, 65535));
+
+    watch->add_option("--interval", interval_ms, "Sample interval in ms")
+         ->check(CLI::PositiveNumber);
+         
+    watch->add_flag("--json", json, "Print one JSON line per sample");
+
+    CLI11_PARSE(app, argc, argv);
+
+    if (watch->parsed()) {
+        std::cout << "watch port=" << port
+                  << " interval=" << interval_ms
+                  << " json=" << json << '\n';
     }
-    std::cout<<"Engine running...\n";
-    for(int i=0;i<argc;i++){
-        std::cout<<argv[i]<<"\n";
-    }
-    std::cout<<"\n";
-    std::string projectPath = argv[1];
-
-    std::cout << "Scalora Engine Started\n";
-    std::cout << "Analyzing: " << projectPath << "\n";
-
-    std::cout << "Analysis completed!\n";
-
     return 0;
 }
