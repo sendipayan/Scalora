@@ -3,6 +3,7 @@
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 const fs = require("node:fs");
+const {banner, success, error, info}= require("../ui")
 
 if(process.platform == "win32"){
     console.error("Scalora not supported for windows now. Run on WSL2");
@@ -20,6 +21,8 @@ if (!fs.existsSync(enginePath)) {
     console.error("Scalora engine not found:", enginePath);
     process.exit(1);
 }
+
+banner()
 
 const engine = spawn(enginePath, args, {
     stdio: "inherit"

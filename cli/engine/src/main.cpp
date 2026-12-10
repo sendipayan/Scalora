@@ -3,7 +3,7 @@
 
 int main(int argc, char** argv) {
     CLI::App app{"Scalora: find how many users your server can hold"};
-    app.require_subcommand(1);          // must give exactly one command
+    app.require_subcommand(1);  
 
     int  port = 0;
     int  interval_ms = 1000;
@@ -17,15 +17,15 @@ int main(int argc, char** argv) {
 
     watch->add_option("--interval", interval_ms, "Sample interval in ms")
          ->check(CLI::PositiveNumber);
-         
+
     watch->add_flag("--json", json, "Print one JSON line per sample");
 
     CLI11_PARSE(app, argc, argv);
 
     if (watch->parsed()) {
-        std::cout << "watch port=" << port
-                  << " interval=" << interval_ms
-                  << " json=" << json << '\n';
+        std::cout << "watch port=" << port<<'\n'
+                  << "interval=" << interval_ms<<"ms\n"
+                  << "json=" <<(json ? "true" : "false")<< '\n';
     }
     return 0;
 }
