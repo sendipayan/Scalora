@@ -6,8 +6,7 @@
 namespace {
 
 void print_usage(std::ostream& output) {
-    output << "Scalora: find how many users your server can hold\n"
-           << "Usage: scalora-engine watch --port <port> [--interval <ms>] [--json]\n"
+    output << "Usage: scalora watch --port <port> [--interval <ms>] [--json]\n"
            << "\n"
            << "Options:\n"
            << "  --port <port>       Port to inspect (required, 1-65535)\n"
@@ -26,7 +25,7 @@ bool parse_positive_int(std::string_view text, int& value) {
 }
 
 int usage_error(const std::string& message) {
-    std::cerr << "Error: " << message << "\n\n";
+    std::cerr<< message << "\n\n";
     print_usage(std::cerr);
     return 2;
 }
@@ -94,8 +93,8 @@ int main(int argc, char** argv) {
         return usage_error("--port is required for 'watch'");
     }
 
-    std::cout << "watch port=" << port << '\n'
-              << "interval=" << interval_ms << "ms\n"
-              << "json=" << (json ? "true" : "false") << '\n';
+    std::cout << "Watch configured: port=" << port
+              << ", interval=" << interval_ms << "ms"
+              << ", json=" << (json ? "true" : "false") << '\n';
     return 0;
 }

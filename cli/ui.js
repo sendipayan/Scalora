@@ -20,15 +20,15 @@ function banner() {
 }
 
 function success(message) {
-    console.log(`${chalk.green("✔")} ${message}`);
+    console.log(`${chalk.green("✔ Sucess \n")} ${message}`);
 }
 
 function error(message) {
-    console.error(`${chalk.red("✖")} ${message}`);
+    console.error(`${chalk.red("✖ Error \n")} ${message}`);
 }
 
 function info(message) {
-    console.log(`${chalk.cyan("ℹ")} ${message}`);
+    console.log(`${chalk.cyan("ℹ Info \n")} ${message}`);
 }
 
 module.exports = { banner, success, error, info };
