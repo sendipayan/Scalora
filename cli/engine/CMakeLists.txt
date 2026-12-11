@@ -10,6 +10,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_executable(scalora-engine
     src/main.cpp
     src/logger.cpp
+    src/utility.cpp
+    src/subcommands/watch.cpp
 )
 
 target_include_directories(scalora-engine PRIVATE src)
