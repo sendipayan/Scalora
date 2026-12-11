@@ -1,18 +1,18 @@
 #include <charconv>
-#include <iostream>
 #include <string>
 #include <string_view>
+#include "../headers/logger.hpp"
 
 namespace {
 
-void print_usage(std::ostream& output) {
-    output << "Usage: scalora watch --port <port> [--interval <ms>] [--json]\n"
-           << "\n"
-           << "Options:\n"
-           << "  --port <port>       Port to inspect (required, 1-65535)\n"
-           << "  --interval <ms>     Sample interval in ms (default: 1000)\n"
-           << "  --json              Print one JSON line per sample\n"
-           << "  -h, --help          Show this help message\n";
+std::string usage_text() {
+    return "Usage: scalora watch --port <port> [--interval <ms>] [--json]\n"
+           "\n"
+           "Options:\n"
+           "  --port <port>       Port to inspect (required, 1-65535)\n"
+           "  --interval <ms>     Sample interval in ms (default: 1000)\n"
+           "  --json              Print one JSON line per sample\n"
+           "  -h, --help          Show this help message";
 }
 
 bool parse_positive_int(std::string_view text, int& value) {
@@ -25,14 +25,15 @@ bool parse_positive_int(std::string_view text, int& value) {
 }
 
 int usage_error(const std::string& message) {
-    std::cerr<< message << "\n\n";
-    print_usage(std::cerr);
+    Logger::error(message + "\n\n" + usage_text());
     return 2;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
+    Logger::banner();
+
     int port = 0;
     int interval_ms = 1000;
     bool json = false;
@@ -43,7 +44,7 @@ int main(int argc, char** argv) {
         const std::string_view argument{argv[i]};
 
         if (argument == "-h" || argument == "--help") {
-            print_usage(std::cout);
+            Logger::info(usage_text());
             return 0;
         }
 
@@ -93,8 +94,8 @@ int main(int argc, char** argv) {
         return usage_error("--port is required for 'watch'");
     }
 
-    std::cout << "Watch configured: port=" << port
-              << ", interval=" << interval_ms << "ms"
-              << ", json=" << (json ? "true" : "false") << '\n';
+    Logger::success("Watch configured: port=" + std::to_string(port)
+                    + ", interval=" + std::to_string(interval_ms) + "ms"
+                    + ", json=" + (json ? "true" : "false"));
     return 0;
 }
