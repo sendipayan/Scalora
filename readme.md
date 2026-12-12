@@ -29,9 +29,23 @@ Supported platforms: **Windows** and **Linux**. macOS is not supported yet.
 
 ## Install
 
-Download a ready-made binary from the **Releases** page of this repository (look for tags starting with `v`, for example `v0.1.0`). There is nothing to compile.
+Install Scalora globally from npm:
 
-1. Open the **Releases** page and pick the latest `v` tag.
+```
+npm i -g scalora
+```
+
+Then check it works:
+
+```
+scalora --help
+```
+
+Standalone executables for Windows and Linux are also available in the latest tagged [Releases](https://github.com/sendipayan/Scalora/releases/latest).
+
+Download a ready-made binary from the [**Releases**](https://github.com/sendipayan/Scalora/releases/latest) page (look for tags starting with `v`, for example `v0.1.0`). There is nothing to compile.
+
+1. Open the [**Releases**](https://github.com/sendipayan/Scalora/releases/latest) page and pick the latest `v` tag.
 2. Download the file for your system (Windows or Linux).
 3. Unpack it and put it somewhere on your `PATH`, or run it from the folder you unpacked it in.
 4. Check it works:
