@@ -4,7 +4,7 @@
 
 namespace Logger {
 
-    void banner();
+    void banner(bool fancy);
 
     void success(const std::string& message);
 

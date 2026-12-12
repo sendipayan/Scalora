@@ -6,10 +6,13 @@
 #include "../headers/logger.hpp"
 #include "../headers/utility.hpp"
 #include "../headers/watch.hpp"
+#include "../headers/fancy.hpp"
 
 int main(int argc, char **argv)
 {
-    Logger::banner();
+    auto caps = fancy::setup_console();   // from the earlier step
+    Colors::enable(caps.color);  
+    Logger::banner(caps.unicode);
 
     using Command = std::function<int(int, char **)>;
 
