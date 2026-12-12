@@ -226,4 +226,4 @@ Bug reports and ideas are welcome through the repository's Issues page. Please i
 
 ## License
 
-See the `LICENSE` file in this repository.
+`LICENSE` under PolyForm-Noncommercial-1.0.0.
