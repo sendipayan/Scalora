@@ -5,14 +5,14 @@
 #include "../../headers/logger.hpp"
 #include "../../headers/exit.hpp"
 #include "../../headers/colors.hpp"
+#include "../../headers/signal.hpp"
 #include <string_view>
 #include <string>
 #include <algorithm>
 #include <atomic>
-#include <csignal>
 #include <cstdio>
 #include <iostream>
-#include <signal.h>
+
 
 static std::atomic<bool> g_stop{false};
 static void on_signal(int) { g_stop = true; }
@@ -133,10 +133,7 @@ namespace Watch
 
     int run_watch(const WatchOptions &o)
     {
-        struct sigaction sa{};
-        sa.sa_handler = on_signal;
-        sigaction(SIGINT, &sa, nullptr);
-        sigaction(SIGTERM, &sa, nullptr);
+        register_signal_handlers(on_signal);
 
         if (o.interval_ms < 200)
             Logger::warning(std::string("windows under 200 ms make CPU readings coarse "
