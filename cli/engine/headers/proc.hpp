@@ -1,5 +1,5 @@
 #pragma once
-// Low-level /proc readers (Linux). Only this layer touches /proc.
+// Platform-specific process readers. Implementations expose the same snapshot API.
 #include <set>
 #include <vector>
 

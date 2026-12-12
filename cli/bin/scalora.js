@@ -7,7 +7,7 @@ const enginePath = path.resolve(
     __dirname,
     process.platform === "win32"
         ? "../binaries/scalora-engine.exe"
-        : "../engine/build/scalora-engine"
+        : "../binaries/scalora-engine"
 );
 
 const engine = spawn(enginePath, process.argv.slice(2), { stdio: "inherit" });

@@ -8,6 +8,11 @@
 
 using Clock = std::chrono::steady_clock;
 
+long WindowSampler::cpu_clock_ticks_per_second()
+{
+    return sysconf(_SC_CLK_TCK);
+}
+
 WindowSampler::WindowSampler(int port, int sub_interval_ms)
     : port_(port), sub_ms_(sub_interval_ms), t0_(Clock::now()) {}
 
@@ -160,7 +165,7 @@ WindowResult WindowSampler::run_window(int interval_ms, const std::atomic<bool> 
     }
     if (!w.restarted)
     {
-        w.cpu_seconds = static_cast<double>(delta) / static_cast<double>(sysconf(_SC_CLK_TCK));
+        w.cpu_seconds = static_cast<double>(delta) / static_cast<double>(cpu_clock_ticks_per_second());
         w.cpu_cores = w.len_ms > 0 ? w.cpu_seconds / (w.len_ms / 1000.0) : 0;
         w.cpu_undercounted = w.vanished > 0;
     }

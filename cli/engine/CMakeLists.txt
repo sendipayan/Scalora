@@ -8,9 +8,17 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+if(WIN32)
+    set(WINDOW_SOURCE src/helpers/window_windows.cpp)
+    set(PROC_SOURCE src/helpers/proc_windows.cpp)
+else()
+    set(WINDOW_SOURCE src/helpers/window.cpp)
+    set(PROC_SOURCE src/helpers/proc.cpp)
+endif()
+
 add_library(scalora_core
-    src/helpers/proc.cpp
-    src/helpers/window.cpp
+    ${PROC_SOURCE}
+    ${WINDOW_SOURCE}
     src/helpers/exit.cpp
     src/logger.cpp
     src/utility.cpp
@@ -18,7 +26,11 @@ add_library(scalora_core
 
 target_include_directories(scalora_core PUBLIC src)
 
-target_compile_options(scalora_core PRIVATE -Wall -Wextra)
+if(MSVC)
+    target_compile_options(scalora_core PRIVATE /W4)
+else()
+    target_compile_options(scalora_core PRIVATE -Wall -Wextra)
+endif()
 
 add_executable(scalora-engine
     src/main.cpp
@@ -30,4 +42,12 @@ target_link_libraries(scalora-engine
     scalora_core
 )
 
-target_compile_options(scalora-engine PRIVATE -Wall -Wextra)
+if(WIN32)
+    target_link_libraries(scalora_core PRIVATE iphlpapi psapi ws2_32)
+endif()
+
+if(MSVC)
+    target_compile_options(scalora-engine PRIVATE /W4)
+else()
+    target_compile_options(scalora-engine PRIVATE -Wall -Wextra)
+endif()
