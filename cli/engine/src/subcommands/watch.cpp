@@ -4,6 +4,7 @@
 #include "../../headers/colors.hpp"
 #include "../../headers/logger.hpp"
 #include "../../headers/exit.hpp"
+#include "../../headers/colors.hpp"
 #include <string_view>
 #include <string>
 #include <algorithm>
@@ -136,24 +137,28 @@ namespace Watch
         sa.sa_handler = on_signal;
         sigaction(SIGINT, &sa, nullptr);
         sigaction(SIGTERM, &sa, nullptr);
-        
 
         if (o.interval_ms < 200)
-            std::cerr << "scalora: warning: windows under 200 ms make CPU readings coarse "
-                         "(one clock tick is usually 10 ms)\n";
+            Logger::warning(std::string("windows under 200 ms make CPU readings coarse "
+                                        "(one clock tick is usually 10 ms)"));
 
         WindowSampler sampler(o.port, o.sub_interval_ms);
         std::string err;
         if (!sampler.prime(err))
         {
-            std::cerr << "scalora: " << err << '\n';
+            Logger::error(err);
             return 1;
         }
 
         if (!o.json)
         {
-            std::printf("\nWatching port %d, window %d ms, gauges every %d ms (press ESC to stop)\n\n",
-                        o.port, o.interval_ms, o.sub_interval_ms);
+            std::cout
+                << "Watching port " << Colors::GREEN << o.port
+                << Colors::RESET << ", window " << Colors::GREEN << o.interval_ms
+                << Colors::RESET << " ms, gauges every " << Colors::GREEN << o.sub_interval_ms
+                << Colors::GRAY << " ms (press " << Colors::RED << "ESC"
+                << Colors::GRAY << " to stop)\n\n"
+                << Colors::RESET;
             std::printf("%7s %6s %6s %9s %9s %9s %8s %6s %5s\n",
                         "START", "LEN_MS", "CORES", "MEM_AVG", "MEM_MAX", "RSS_LAST",
                         "THREADS", "FDS", "PROCS");
@@ -193,7 +198,8 @@ namespace Watch
 
         if (!o.json && windows > 0)
         {
-            std::printf("\n%d windows over %.1f s: CPU %.2f core-seconds (%.2f cores avg), "
+            Logger::success("");
+            std::printf("%d windows over %.1f s: CPU %.2f core-seconds (%.2f cores avg), "
                         "peak RSS %.1f MB",
                         windows, total_ms / 1000.0, total_cpu,
                         total_ms > 0 ? total_cpu / (total_ms / 1000.0) : 0.0, mb(peak_rss));
