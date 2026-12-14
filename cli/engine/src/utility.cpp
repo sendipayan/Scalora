@@ -11,23 +11,29 @@
 namespace Utility{
     std::string usage_text()
     {
-        return std::string(Colors::GREEN) +
-               " scalora <command> " + Colors::YELLOW + "[--flag]/[-f]\n" + std::string("\n") +
-                
-               Colors::RESET+ "scalora"+ Colors::GREEN +" watch" + Colors::RESET + "    Measure your CPU, Memory, Threads usage.\n"+
-               Colors::GRAY + "Options: \n" + 
-               Colors::GREEN + "  --port <port>     " + Colors::RESET + "Port to inspect (required, 1-65535)\n" + 
-               Colors::YELLOW +"  --interval <ms>   " + Colors::RESET + "Sample interval in ms (default: 1000)\n" + 
-               Colors::YELLOW +"  --json            " + Colors::RESET + "Print one JSON line per sample\n\n"+
-               
-               Colors::RESET+ "scalora"+ Colors::GREEN +" hit <URL>" + Colors::RESET + "    Send requests to test your URL.\n"+ 
+        return std::string(Colors::GREEN) + "Usage: scalora <command> [options]\n\n" +
+               watch_usage_text() + "\n\n" + hit_usage_text();
+    };
+
+    std::string hit_usage_text(){
+        return  std::string(Colors::RESET)+ "scalora"+ Colors::GREEN +" hit <URL>" + Colors::RESET + "    Send requests to test your URL.\n"+ 
                Colors::GRAY + "Options: \n" + 
                Colors::GREEN + "  -n <no.>          " + Colors::RESET + "No. of Requests (required)\n" +
                Colors::YELLOW + "  -c <no.>          " + Colors::RESET + "No. of concurrent Requests (default: 1)\n" +
                Colors::YELLOW + "  -m <method>       " + Colors::RESET + "Req method (default: GET)\n" +
                Colors::YELLOW + "  -b <body>         " + Colors::RESET + "Req body (default: none)\n\n"+
-               Colors::CYAN +   "  -h/--help         " + Colors::RESET + "Show this help message.";
-    }
+               Colors::CYAN +   "  -h/--help         " + Colors::RESET + "Show this help message.\n";
+    };
+
+    std::string watch_usage_text(){
+        return std::string(Colors::RESET) + "scalora" + Colors::GREEN + " watch" +
+               Colors::RESET + "    Measure CPU, memory, threads, and file descriptors.\n" +
+               Colors::GRAY + "Options:\n" +
+               Colors::GREEN + "  --port <port>     " + Colors::RESET + "Port to inspect (required, 1-65535)\n" +
+               Colors::YELLOW + "  --interval <ms>   " + Colors::RESET + "Sample interval in ms (default: 1000)\n" +
+               Colors::YELLOW + "  --json            " + Colors::RESET + "Print one JSON line per sample\n" +
+               Colors::CYAN + "  -h/--help         " + Colors::RESET + "Show this help message.\n";
+    };
 
     bool parse_positive_int(std::string_view text, int &value)
     {
@@ -44,9 +50,12 @@ namespace Utility{
                value > 0;
     }
 
-    int usage_error(const std::string &message)
+    int usage_error(const std::string &message, std::string_view command)
     {
-        Logger::error(message + "\n\n" + usage_text());
+        const std::string usage = command == "hit" ? hit_usage_text()
+                                : command == "watch" ? watch_usage_text()
+                                : usage_text();
+        Logger::error(message + "\n\n" + usage);
         return 2;
     }
 

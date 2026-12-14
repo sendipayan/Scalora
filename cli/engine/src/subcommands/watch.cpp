@@ -55,6 +55,11 @@ namespace Watch
 
     WatchOptions watch;
 
+    static int usage_error(const std::string &message)
+    {
+        return Utility::usage_error(message, "watch");
+    }
+
     int watch_command(int argc, char **argv)
     {
         bool has_port = false;
@@ -75,7 +80,7 @@ namespace Watch
 
                 if (i + 1 >= argc)
                 {
-                    return Utility::usage_error("missing value for " +
+                    return usage_error("missing value for " +
                                                 std::string(Colors::RED) +
                                                 std::string(argument));
                 }
@@ -84,7 +89,7 @@ namespace Watch
 
                 if (!Utility::parse_positive_int(argv[++i], value))
                 {
-                    return Utility::usage_error(
+                    return usage_error(
                         std::string(Colors::RED) +
                         std::string(argument) +
                         std::string(Colors::RESET) +
@@ -95,7 +100,7 @@ namespace Watch
                 {
                     if (value > 65535)
                     {
-                        return Utility::usage_error(
+                        return usage_error(
                             std::string(Colors::GREEN) +
                             "--port" + Colors::RESET +
                             " must be between 1 and 65535");
@@ -112,14 +117,14 @@ namespace Watch
                 continue;
             }
 
-            return Utility::usage_error(
+            return usage_error(
                 std::string(Colors::GRAY) +
                 "unknown argument: " + std::string(argument));
         }
 
         if (!has_port)
         {
-            return Utility::usage_error(
+            return usage_error(
                 std::string(Colors::GREEN) +
                 "--port" + Colors::RESET +
                 " is required for " + Colors::GREEN + "watch");

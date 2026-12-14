@@ -10,6 +10,11 @@ namespace Hit
 {
     namespace
     {
+        int usage_error(const std::string &message)
+        {
+            return Utility::usage_error(message, "hit");
+        }
+
         struct HitOptions
         {
             std::string url;
@@ -58,7 +63,7 @@ namespace Hit
 
         if (argc < 3 || !is_http_target(argv[2]))
         {
-            return Utility::usage_error(
+            return usage_error(
                 "a valid " + std::string(Colors::GREEN) +
                 "http://" + Colors::RESET + " URL or " + Colors::GREEN +
                 "localhost" + Colors::RESET + " target is required");
@@ -74,7 +79,7 @@ namespace Hit
             {
                 if (i + 1 >= argc)
                 {
-                    return Utility::usage_error(
+                    return usage_error(
                         "missing value for " + std::string(Colors::RED) +
                         std::string(argument));
                 }
@@ -85,7 +90,7 @@ namespace Hit
                     int parsed_value = 0;
                     if (!Utility::parse_positive_int(value, parsed_value))
                     {
-                        return Utility::usage_error(
+                        return usage_error(
                             std::string(Colors::RED) + std::string(argument) +
                             std::string(Colors::RESET) +
                             " must be a positive integer");
@@ -104,7 +109,7 @@ namespace Hit
                 {
                     if (value.empty())
                     {
-                        return Utility::usage_error(
+                        return usage_error(
                             std::string(Colors::RED) + "-m" +
                             std::string(Colors::RESET) + " must not be empty");
                     }
@@ -120,18 +125,18 @@ namespace Hit
 
             if (argument.starts_with('-'))
             {
-                return Utility::usage_error(
+                return usage_error(
                     std::string(Colors::GRAY) +
                     "unknown argument: " + std::string(argument));
             }
 
-            return Utility::usage_error(
+            return usage_error(
                 "unexpected positional argument: " + std::string(argument));
         }
 
         if (options.requests == 0)
         {
-            return Utility::usage_error(
+            return usage_error(
                 std::string(Colors::GREEN) + "-n" + Colors::RESET +
                 " is required for " + Colors::GREEN + "hit");
         }
