@@ -7,6 +7,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/../binaries")
 
 if(WIN32)
     set(WINDOW_SOURCE src/helpers/window_windows.cpp)
@@ -35,6 +36,7 @@ endif()
 add_executable(scalora-engine
     src/main.cpp
     src/subcommands/watch.cpp
+    src/subcommands/hit.cpp
 )
 
 target_link_libraries(scalora-engine

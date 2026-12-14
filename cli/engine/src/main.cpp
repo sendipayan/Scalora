@@ -7,6 +7,7 @@
 #include "../headers/utility.hpp"
 #include "../headers/watch.hpp"
 #include "../headers/fancy.hpp"
+#include "../headers/hit.hpp"
 
 int main(int argc, char **argv)
 {
@@ -17,14 +18,12 @@ int main(int argc, char **argv)
     using Command = std::function<int(int, char **)>;
 
     const std::unordered_map<std::string, Command> commands = {
-        {"watch", Watch::watch_command}};
+        {"watch", Watch::watch_command},
+        {"hit", Hit::hit_command}};
 
     if (argc < 2)
     {
-        return Utility::usage_error(
-            "a subcommand is required (try " +
-            std::string(Colors::GREEN) + "watch" +
-            Colors::RESET + " )");
+        return Utility::usage_error("a subcommand is required.");
     }
 
     if (std::string{argv[1]} == "-h" || std::string{argv[1]} == "--help")

@@ -4,7 +4,6 @@
 #include "../../headers/colors.hpp"
 #include "../../headers/logger.hpp"
 #include "../../headers/exit.hpp"
-#include "../../headers/colors.hpp"
 #include "../../headers/signal.hpp"
 #include <string_view>
 #include <string>
