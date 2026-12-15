@@ -1,0 +1,61 @@
+
+name: Scalora Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    name: Publish Scalora
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Extract version from tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Publishing Scalora version $VERSION"
+
+      - name: Validate binaries
+        run: |
+          if [ ! -d "cli/binaries" ]; then
+            echo "Error: cli/binaries directory not found"
+            exit 1
+          fi
+
+          if ! find cli/binaries -maxdepth 1 -type f | grep -q .; then
+            echo "Error: No binaries found"
+            exit 1
+          fi
+
+      - name: Update package version
+        run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+
+      - name: Publish to npm
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          files: cli/binaries/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true
