@@ -18,7 +18,7 @@ Scalora is early and under active development. Here is what exists today and wha
 | Command | What it does | Status |
 |---|---|---|
 | `scalora watch` | Measures CPU, memory, threads and open files of whatever is listening on a port | **Available now** |
-| `scalora hit` | Sends a fixed amount of load to a URL and reports speed and errors | Planned |
+| `scalora hit` | Sends a fixed amount of load to a URL and reports speed and errors | **Available now** |
 | `scalora budget` | "I have X MB of memory: how many users fit?" | Planned |
 | `scalora target` | "I need Y requests per second: what resources does that take?" | Planned |
 | `--ssh user@host` | Measure a remote server over your own SSH connection | Planned |

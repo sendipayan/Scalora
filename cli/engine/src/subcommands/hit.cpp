@@ -4,6 +4,7 @@
 #include "../../headers/utility.hpp"
 #include "../../headers/histogram.hpp"
 #include "../../headers/http_client.hpp"
+#include "../../headers/exit.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -13,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <future>
+#include <iomanip>
 #include <iostream>
 #include <latch>
 #include <map>
@@ -127,6 +129,28 @@ namespace Hit
         std::atomic<bool> g_stop{false};
         void on_signal(int) { g_stop = true; }
 
+        std::string human_bytes(double value);
+
+        void print_live_progress(std::uint64_t sent, std::uint64_t failed,
+                                 std::uint64_t completed, std::uint64_t total_latency_us,
+                                 std::uint64_t bytes, std::uint64_t total)
+        {
+            const double mean_ms = completed == 0
+                ? 0.0
+                : static_cast<double>(total_latency_us) / static_cast<double>(completed) / 1000.0;
+            const std::uint64_t remaining = total - std::min(completed, total);
+
+            char mean[32];
+            std::snprintf(mean, sizeof mean, "%.2f ms", mean_ms);
+            std::cout << '\r' << "\033[2K"
+                      << "| " << std::right << std::setw(15) << sent << " | "
+                      << std::setw(10) << failed << " | "
+                      << std::setw(14) << mean << " | "
+                      << std::setw(14) << remaining << " | "
+                      << std::setw(16) << human_bytes(static_cast<double>(bytes)) << " |"
+                      << std::flush;
+        }
+
         // One of these per worker thread, so workers never share a cache line.
         struct alignas(64) WorkerStats
         {
@@ -223,6 +247,12 @@ namespace Hit
 
             std::vector<WorkerStats> stats(static_cast<std::size_t>(workers));
             std::atomic<std::uint64_t> next_request{0};
+            std::atomic<std::uint64_t> sent_requests{0};
+            std::atomic<std::uint64_t> completed_requests{0};
+            std::atomic<std::uint64_t> failed_requests{0};
+            std::atomic<std::uint64_t> total_latency_us{0};
+            std::atomic<std::uint64_t> received_bytes{0};
+            std::atomic<bool> progress_done{false};
             std::latch ready(workers);
             std::promise<void> go_signal;
             auto go = go_signal.get_future().share();
@@ -246,22 +276,33 @@ namespace Hit
                         const std::uint64_t index = next_request.fetch_add(1);
                         if (index >= total) break;
 
+                        sent_requests.fetch_add(1, std::memory_order_relaxed);
                         const auto begin = Clock::now();
                         const HttpResult result = client.send(request, head_request);
                         const auto done = Clock::now();
+                        const auto elapsed_us = static_cast<std::uint64_t>(
+                            std::chrono::duration_cast<std::chrono::microseconds>(done - begin).count());
+                        total_latency_us.fetch_add(elapsed_us, std::memory_order_relaxed);
 
                         if (!result.ok)
                         {
                             ++st.transport_errors;
+                            failed_requests.fetch_add(1, std::memory_order_relaxed);
                             if (st.first_error.empty()) st.first_error = result.error;
+                            completed_requests.fetch_add(1, std::memory_order_release);
                             continue;
                         }
                         ++st.ok;
                         st.bytes += result.bytes;
+                        received_bytes.fetch_add(result.bytes, std::memory_order_relaxed);
                         ++st.status[result.status];
-                        if (result.status < 200 || result.status >= 300) ++st.non_2xx;
-                        st.latency.record(static_cast<std::uint64_t>(
-                            std::chrono::duration_cast<std::chrono::microseconds>(done - begin).count()));
+                        if (result.status < 200 || result.status >= 300)
+                        {
+                            ++st.non_2xx;
+                            failed_requests.fetch_add(1, std::memory_order_relaxed);
+                        }
+                        st.latency.record(elapsed_us);
+                        completed_requests.fetch_add(1, std::memory_order_release);
                     }
                 });
             }
@@ -269,7 +310,39 @@ namespace Hit
             ready.wait();
             const auto started = Clock::now();
             go_signal.set_value();
+            std::thread progress_thread([&]
+            {
+                std::cout << "\nLive hit progress (press ESC to stop)\n"
+                          << "+-----------------+------------+----------------+----------------+------------------+\n"
+                          << "| " << std::left << std::setw(15) << "Requests sent" << " | "
+                          << std::setw(10) << "Failed" << " | "
+                          << std::setw(14) << "Mean time" << " | "
+                          << std::setw(14) << "Requests left" << " | "
+                          << std::setw(16) << "Data received" << " |\n"
+                          << "+-----------------+------------+----------------+----------------+------------------+\n"
+                          << std::right;
+                do
+                {
+                    if (isEscapePressed())
+                    {
+                        g_stop.store(true, std::memory_order_relaxed);
+                    }
+                    print_live_progress(
+                        sent_requests.load(std::memory_order_relaxed),
+                        failed_requests.load(std::memory_order_relaxed),
+                        completed_requests.load(std::memory_order_acquire),
+                        total_latency_us.load(std::memory_order_relaxed),
+                        received_bytes.load(std::memory_order_relaxed), total);
+                    if (!progress_done.load(std::memory_order_acquire))
+                    {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    }
+                } while (!progress_done.load(std::memory_order_acquire));
+                std::cout << '\n';
+            });
             for (auto &thread : threads) thread.join();
+            progress_done.store(true, std::memory_order_release);
+            progress_thread.join();
             const double seconds = std::max(
                 0.001, std::chrono::duration<double>(Clock::now() - started).count());
 
