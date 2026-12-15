@@ -131,22 +131,21 @@ namespace Hit
 
         std::string human_bytes(double value);
 
-        void print_live_progress(std::uint64_t sent, std::uint64_t failed,
+        void print_live_progress(std::uint64_t total, std::uint64_t sent, std::uint64_t failed,
                                  std::uint64_t completed, std::uint64_t total_latency_us,
-                                 std::uint64_t bytes, std::uint64_t total)
+                                 std::uint64_t bytes)
         {
             const double mean_ms = completed == 0
                 ? 0.0
                 : static_cast<double>(total_latency_us) / static_cast<double>(completed) / 1000.0;
-            const std::uint64_t remaining = total - std::min(completed, total);
 
             char mean[32];
             std::snprintf(mean, sizeof mean, "%.2f ms", mean_ms);
             std::cout << '\r' << "\033[2K"
-                      << "| " << std::right << std::setw(15) << sent << " | "
+                      << "| " << std::right << std::setw(16) << total << " | "
+                      << std::setw(15) << sent << " | "
                       << std::setw(10) << failed << " | "
                       << std::setw(14) << mean << " | "
-                      << std::setw(14) << remaining << " | "
                       << std::setw(16) << human_bytes(static_cast<double>(bytes)) << " |"
                       << std::flush;
         }
@@ -313,13 +312,13 @@ namespace Hit
             std::thread progress_thread([&]
             {
                 std::cout << "\nLive hit progress (press ESC to stop)\n"
-                          << "+-----------------+------------+----------------+----------------+------------------+\n"
-                          << "| " << std::left << std::setw(15) << "Requests sent" << " | "
+                          << "+------------------+-----------------+------------+----------------+------------------+\n"
+                          << "| " << std::left << std::setw(16) << "Total requests" << " | "
+                          << std::setw(15) << "Requests sent" << " | "
                           << std::setw(10) << "Failed" << " | "
                           << std::setw(14) << "Mean time" << " | "
-                          << std::setw(14) << "Requests left" << " | "
                           << std::setw(16) << "Data received" << " |\n"
-                          << "+-----------------+------------+----------------+----------------+------------------+\n"
+                          << "+------------------+-----------------+------------+----------------+------------------+\n"
                           << std::right;
                 do
                 {
@@ -328,11 +327,12 @@ namespace Hit
                         g_stop.store(true, std::memory_order_relaxed);
                     }
                     print_live_progress(
+                        total,
                         sent_requests.load(std::memory_order_relaxed),
                         failed_requests.load(std::memory_order_relaxed),
                         completed_requests.load(std::memory_order_acquire),
                         total_latency_us.load(std::memory_order_relaxed),
-                        received_bytes.load(std::memory_order_relaxed), total);
+                        received_bytes.load(std::memory_order_relaxed));
                     if (!progress_done.load(std::memory_order_acquire))
                     {
                         std::this_thread::sleep_for(std::chrono::milliseconds(100));
