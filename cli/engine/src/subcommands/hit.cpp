@@ -2,11 +2,24 @@
 #include "../../headers/colors.hpp"
 #include "../../headers/logger.hpp"
 #include "../../headers/utility.hpp"
+#include "../../headers/histogram.hpp"
+#include "../../headers/http_client.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
+#include <csignal>
+#include <cstdint>
+#include <cstdio>
+#include <future>
+#include <iostream>
+#include <latch>
+#include <map>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <vector>
 
 namespace Hit
 {
@@ -102,16 +115,236 @@ namespace Hit
                    lower_url[std::string_view("localhost").size()] == '#';
         }
 
+        // ------------------------------------------------------------------
+        // Load generation
+        // ------------------------------------------------------------------
+
+        using Clock = std::chrono::steady_clock;
+
+        constexpr int kMaxConcurrency = 2000;   // one thread per connection for now
+        constexpr int kTimeoutMs = 10000;       // per-request timeout
+
+        std::atomic<bool> g_stop{false};
+        void on_signal(int) { g_stop = true; }
+
+        // One of these per worker thread, so workers never share a cache line.
+        struct alignas(64) WorkerStats
+        {
+            LatencyHistogram latency;
+            std::uint64_t ok = 0;               // got an HTTP response (any status)
+            std::uint64_t transport_errors = 0; // connect failure, timeout, reset...
+            std::uint64_t non_2xx = 0;
+            std::uint64_t bytes = 0;
+            std::map<int, std::uint64_t> status;
+            std::string first_error;
+        };
+
+        int fail(const std::string &message)
+        {
+            std::cerr << Colors::RED << "Error: " << Colors::RESET << message << '\n';
+            return 1;
+        }
+
+        std::string human_bytes(double value)
+        {
+            const char *units[] = {"B", "KB", "MB", "GB", "TB"};
+            int unit = 0;
+            while (value >= 1024.0 && unit < 4)
+            {
+                value /= 1024.0;
+                ++unit;
+            }
+            char buffer[32];
+            std::snprintf(buffer, sizeof buffer, "%.1f %s", value, units[unit]);
+            return buffer;
+        }
+
+        double to_ms(std::uint64_t microseconds)
+        {
+            return static_cast<double>(microseconds) / 1000.0;
+        }
+
+        // No -H option exists, so pick a sensible Content-Type for -b bodies.
+        std::string guess_content_type(const std::string &body)
+        {
+            const auto first = body.find_first_not_of(" \t\r\n");
+            if (first != std::string::npos && (body[first] == '{' || body[first] == '['))
+            {
+                return "application/json";
+            }
+            return "text/plain";
+        }
+
         int run_hit(const HitOptions &options)
         {
+            if (options.method == HttpMethod::Connect)
+            {
+                return usage_error(
+                    std::string(Colors::RED) + "CONNECT" + Colors::RESET +
+                    " opens a proxy tunnel and cannot be used for load testing");
+            }
+            if (options.concurrency > kMaxConcurrency)
+            {
+                return usage_error(
+                    std::string(Colors::GREEN) + "-c" + Colors::RESET +
+                    " cannot be greater than " + std::to_string(kMaxConcurrency));
+            }
 
-            Logger::success(
-                "URL: " + options.url +
-                "\nRequests: " + std::to_string(options.requests) +
-                "\nConcurrency: " + std::to_string(options.concurrency) +
-                "\nMethod: " + http_method_name(options.method) +
-                "\nBody: " + (options.body.empty() ? "(none)" : options.body));
-            return 0;
+            UrlParts url;
+            std::string error;
+            if (!parse_url(options.url, url, error))
+            {
+                return fail(error);
+            }
+
+            const std::string method = http_method_name(options.method);
+            const bool head_request = options.method == HttpMethod::Head;
+            std::vector<std::string> headers;
+            if (!options.body.empty())
+            {
+                headers.push_back("Content-Type: " + guess_content_type(options.body));
+            }
+            const std::string request = build_request(method, url, headers, options.body);
+
+            {   // fail fast with a clear message instead of reporting 100% errors
+                HttpClient probe(url.host, url.port, kTimeoutMs);
+                if (!probe.connect(error))
+                {
+                    return fail("cannot connect to " + url.host + ":" + url.port + " (" + error + ")");
+                }
+            }
+
+            const int workers = options.concurrency;
+            const std::uint64_t total = static_cast<std::uint64_t>(options.requests);
+
+            g_stop = false;
+            std::signal(SIGINT, on_signal);
+            std::signal(SIGTERM, on_signal);
+
+            std::vector<WorkerStats> stats(static_cast<std::size_t>(workers));
+            std::atomic<std::uint64_t> next_request{0};
+            std::latch ready(workers);
+            std::promise<void> go_signal;
+            auto go = go_signal.get_future().share();
+
+            std::vector<std::thread> threads;
+            threads.reserve(static_cast<std::size_t>(workers));
+            for (int w = 0; w < workers; ++w)
+            {
+                threads.emplace_back([&, w]
+                {
+                    WorkerStats &st = stats[static_cast<std::size_t>(w)];
+                    HttpClient client(url.host, url.port, kTimeoutMs);
+                    std::string connect_error;
+                    client.connect(connect_error);   // pre-connect, so the timing starts clean
+                    ready.count_down();
+                    go.wait();
+
+                    // All workers pull from one shared counter, so exactly -n requests are sent.
+                    while (!g_stop)
+                    {
+                        const std::uint64_t index = next_request.fetch_add(1);
+                        if (index >= total) break;
+
+                        const auto begin = Clock::now();
+                        const HttpResult result = client.send(request, head_request);
+                        const auto done = Clock::now();
+
+                        if (!result.ok)
+                        {
+                            ++st.transport_errors;
+                            if (st.first_error.empty()) st.first_error = result.error;
+                            continue;
+                        }
+                        ++st.ok;
+                        st.bytes += result.bytes;
+                        ++st.status[result.status];
+                        if (result.status < 200 || result.status >= 300) ++st.non_2xx;
+                        st.latency.record(static_cast<std::uint64_t>(
+                            std::chrono::duration_cast<std::chrono::microseconds>(done - begin).count()));
+                    }
+                });
+            }
+
+            ready.wait();
+            const auto started = Clock::now();
+            go_signal.set_value();
+            for (auto &thread : threads) thread.join();
+            const double seconds = std::max(
+                0.001, std::chrono::duration<double>(Clock::now() - started).count());
+
+            // Merge the per-worker results.
+            LatencyHistogram latency;
+            std::map<int, std::uint64_t> status;
+            std::uint64_t ok = 0, transport_errors = 0, non_2xx = 0, bytes = 0;
+            std::string first_error;
+            for (auto &st : stats)
+            {
+                latency.merge(st.latency);
+                ok += st.ok;
+                transport_errors += st.transport_errors;
+                non_2xx += st.non_2xx;
+                bytes += st.bytes;
+                for (auto &[code, count] : st.status) status[code] += count;
+                if (first_error.empty()) first_error = st.first_error;
+            }
+            const std::uint64_t completed = ok + transport_errors;
+            const bool interrupted = g_stop.load();
+
+            // ---- report ----
+            std::cout << '\n'
+                      << Colors::CYAN << "Hit report" << Colors::RESET
+                      << (interrupted ? "  (stopped early)" : "") << '\n';
+            std::cout << Colors::GRAY << "URL          " << Colors::RESET << options.url << '\n';
+            std::cout << Colors::GRAY << "Method       " << Colors::RESET << method
+                      << Colors::GRAY << "   Concurrency " << Colors::RESET << workers
+                      << Colors::GRAY << "   Body " << Colors::RESET
+                      << (options.body.empty() ? "(none)" : options.body) << '\n';
+
+            char line[256];
+            std::snprintf(line, sizeof line, "%llu of %d requests in %.2f s  ->  %.1f req/s",
+                          static_cast<unsigned long long>(completed), options.requests, seconds,
+                          static_cast<double>(completed) / seconds);
+            std::cout << Colors::GRAY << "Completed    " << Colors::RESET << line << '\n';
+
+            if (latency.count() > 0)
+            {
+                std::snprintf(line, sizeof line,
+                              "min %.1f  mean %.1f  p50 %.1f  p90 %.1f  p95 %.1f  p99 %.1f  max %.1f ms",
+                              to_ms(latency.min_us()), latency.mean_us() / 1000.0,
+                              to_ms(latency.percentile_us(50)), to_ms(latency.percentile_us(90)),
+                              to_ms(latency.percentile_us(95)), to_ms(latency.percentile_us(99)),
+                              to_ms(latency.max_us()));
+                std::cout << Colors::GRAY << "Latency      " << Colors::RESET << line << '\n';
+            }
+
+            std::cout << Colors::GRAY << "Status       " << Colors::RESET;
+            if (status.empty()) std::cout << "none";
+            for (auto &[code, count] : status)
+            {
+                const bool good = code >= 200 && code < 300;
+                std::cout << (good ? Colors::GREEN : Colors::YELLOW) << code << Colors::RESET
+                          << ": " << count << "   ";
+            }
+            std::cout << '\n';
+
+            const std::uint64_t failed = transport_errors + non_2xx;
+            std::snprintf(line, sizeof line, "%llu failed (%llu transport, %llu non-2xx)  =  %.2f%%",
+                          static_cast<unsigned long long>(failed),
+                          static_cast<unsigned long long>(transport_errors),
+                          static_cast<unsigned long long>(non_2xx),
+                          completed ? 100.0 * static_cast<double>(failed) / static_cast<double>(completed) : 0.0);
+            std::cout << Colors::GRAY << "Errors       " << Colors::RESET
+                      << (failed ? Colors::RED : Colors::GREEN) << line << Colors::RESET << '\n';
+            if (!first_error.empty())
+            {
+                std::cout << Colors::GRAY << "First error  " << Colors::RESET << first_error << '\n';
+            }
+
+            std::cout << Colors::GRAY << "Data         " << Colors::RESET << human_bytes(static_cast<double>(bytes))
+                      << "  (" << human_bytes(static_cast<double>(bytes) / seconds) << "/s)\n";
+
+            return ok == 0 ? 1 : 0;   // exit code 1 only when nothing got a response at all
         }
     }
 

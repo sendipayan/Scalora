@@ -21,6 +21,7 @@ add_library(scalora_core
     ${PROC_SOURCE}
     ${WINDOW_SOURCE}
     src/helpers/exit.cpp
+    src/helpers/http_client.cpp
     src/logger.cpp
     src/utility.cpp
 )
