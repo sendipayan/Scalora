@@ -134,6 +134,9 @@ namespace Hit
 
         std::string human_bytes(double value);
 
+        constexpr char kProgressRule[] =
+            "+------------------+-----------------+------------+----------------+------------------+";
+
         void print_live_progress(std::uint64_t total, std::uint64_t sent, std::uint64_t failed,
                                  std::uint64_t completed, std::uint64_t total_latency_us,
                                  std::uint64_t bytes)
@@ -394,15 +397,15 @@ namespace Hit
                 progress_thread = std::thread([&]
                 {
                     std::cout << "\nLive hit progress (press ESC to stop)\n"
-                              << "+------------------+-----------------+------------+----------------+------------------+\n"
+                              << kProgressRule << '\n'
                               << "| " << std::left << std::setw(16) << "Total requests" << " | "
                               << std::setw(15) << "Requests sent" << " | "
                               << std::setw(10) << "Failed" << " | "
                               << std::setw(14) << "Mean time" << " | "
                               << std::setw(16) << "Data received" << " |\n"
-                              << "+------------------+-----------------+------------+----------------+------------------+\n"
+                              << kProgressRule << '\n'
                               << std::right;
-                    do
+                    while (!progress_done.load(std::memory_order_acquire))
                     {
                         if (isEscapePressed())
                         {
@@ -419,8 +422,7 @@ namespace Hit
                         {
                             std::this_thread::sleep_for(std::chrono::milliseconds(100));
                         }
-                    } while (!progress_done.load(std::memory_order_acquire));
-                    std::cout << '\n';
+                    }
                 });
             }
             for (auto &thread : threads) thread.join();
@@ -428,6 +430,19 @@ namespace Hit
             {
                 progress_done.store(true, std::memory_order_release);
                 progress_thread.join();
+            }
+            if (Colors::enabled())
+            {
+                // Workers are joined, so these are the final counters. Replacing the
+                // last periodic row guarantees the table shows complete values.
+                print_live_progress(
+                    total,
+                    sent_requests.load(std::memory_order_relaxed),
+                    failed_requests.load(std::memory_order_relaxed),
+                    completed_requests.load(std::memory_order_acquire),
+                    total_latency_us.load(std::memory_order_relaxed),
+                    received_bytes.load(std::memory_order_relaxed));
+                std::cout << '\n' << kProgressRule << '\n';
             }
             const double seconds = std::max(
                 0.001, std::chrono::duration<double>(Clock::now() - started).count());
