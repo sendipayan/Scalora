@@ -148,6 +148,8 @@ When `-b` is given without a `Content-Type` header, Scalora guesses `application
 
 `-H` can also override Scalora's default `Host`, `User-Agent` and `Accept` headers. Header values are never printed in the hit report, so tokens stay out of logs. `Content-Length` is always calculated from `-b` and cannot be set with `-H`.
 
+`Completed` counts only 2xx responses. Failed responses still appear under `Status` and `Errors`, but they are left out of the latency percentiles. If no request succeeds, the latency line shows `error: no successful responses` and Scalora exits with code 1.
+
 Examples:
 
 ```

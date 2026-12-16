@@ -155,7 +155,7 @@ namespace Hit
         struct alignas(64) WorkerStats
         {
             LatencyHistogram latency;
-            std::uint64_t ok = 0;               // got an HTTP response (any status)
+            std::uint64_t success = 0;          // got a 2xx response
             std::uint64_t transport_errors = 0; // connect failure, timeout, reset...
             std::uint64_t non_2xx = 0;
             std::uint64_t bytes = 0;
@@ -358,17 +358,14 @@ namespace Hit
                         const auto done = Clock::now();
                         const auto elapsed_us = static_cast<std::uint64_t>(
                             std::chrono::duration_cast<std::chrono::microseconds>(done - begin).count());
-                        total_latency_us.fetch_add(elapsed_us, std::memory_order_relaxed);
 
                         if (!result.ok)
                         {
                             ++st.transport_errors;
                             failed_requests.fetch_add(1, std::memory_order_relaxed);
                             if (st.first_error.empty()) st.first_error = result.error;
-                            completed_requests.fetch_add(1, std::memory_order_release);
                             continue;
                         }
-                        ++st.ok;
                         st.bytes += result.bytes;
                         received_bytes.fetch_add(result.bytes, std::memory_order_relaxed);
                         ++st.status[result.status];
@@ -376,8 +373,11 @@ namespace Hit
                         {
                             ++st.non_2xx;
                             failed_requests.fetch_add(1, std::memory_order_relaxed);
+                            continue;
                         }
+                        ++st.success;
                         st.latency.record(elapsed_us);
+                        total_latency_us.fetch_add(elapsed_us, std::memory_order_relaxed);
                         completed_requests.fetch_add(1, std::memory_order_release);
                     }
                 });
@@ -433,19 +433,19 @@ namespace Hit
             // Merge the per-worker results.
             LatencyHistogram latency;
             std::map<int, std::uint64_t> status;
-            std::uint64_t ok = 0, transport_errors = 0, non_2xx = 0, bytes = 0;
+            std::uint64_t success = 0, transport_errors = 0, non_2xx = 0, bytes = 0;
             std::string first_error;
             for (auto &st : stats)
             {
                 latency.merge(st.latency);
-                ok += st.ok;
+                success += st.success;
                 transport_errors += st.transport_errors;
                 non_2xx += st.non_2xx;
                 bytes += st.bytes;
                 for (auto &[code, count] : st.status) status[code] += count;
                 if (first_error.empty()) first_error = st.first_error;
             }
-            const std::uint64_t completed = ok + transport_errors;
+            const std::uint64_t completed = success;
             const bool interrupted = g_stop.load();
 
             // ---- report ----
@@ -474,6 +474,12 @@ namespace Hit
                               to_ms(latency.max_us()));
                 std::cout << Colors::GRAY << "Latency      " << Colors::RESET << line << '\n';
             }
+            else
+            {
+                std::cout << Colors::GRAY << "Latency      " << Colors::RESET
+                          << Colors::RED << "error: no successful responses"
+                          << Colors::RESET << '\n';
+            }
 
             std::cout << Colors::GRAY << "Status       " << Colors::RESET;
             if (status.empty()) std::cout << "none";
@@ -486,11 +492,12 @@ namespace Hit
             std::cout << '\n';
 
             const std::uint64_t failed = transport_errors + non_2xx;
+            const std::uint64_t attempts = completed + failed;
             std::snprintf(line, sizeof line, "%llu failed (%llu transport, %llu non-2xx)  =  %.2f%%",
                           static_cast<unsigned long long>(failed),
                           static_cast<unsigned long long>(transport_errors),
                           static_cast<unsigned long long>(non_2xx),
-                          completed ? 100.0 * static_cast<double>(failed) / static_cast<double>(completed) : 0.0);
+                          attempts ? 100.0 * static_cast<double>(failed) / static_cast<double>(attempts) : 0.0);
             std::cout << Colors::GRAY << "Errors       " << Colors::RESET
                       << (failed ? Colors::RED : Colors::GREEN) << line << Colors::RESET << '\n';
             if (!first_error.empty())
@@ -501,7 +508,7 @@ namespace Hit
             std::cout << Colors::GRAY << "Data         " << Colors::RESET << human_bytes(static_cast<double>(bytes))
                       << "  (" << human_bytes(static_cast<double>(bytes) / seconds) << "/s)\n";
 
-            return ok == 0 ? 1 : 0;   // exit code 1 only when nothing got a response at all
+            return success == 0 ? 1 : 0;   // exit code 1 when no request succeeded
         }
     }
 
