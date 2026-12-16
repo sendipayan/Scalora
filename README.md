@@ -61,8 +61,8 @@ Each release lists checksums so you can verify the download.
 You need a C++20 compiler and CMake.
 
 ```
-cmake -S engine -B engine/build
-cmake --build engine/build
+cmake -S cli/engine -B cli/engine/build
+cmake --build cli/engine/build
 ```
 
 ---
@@ -81,10 +81,12 @@ Scalora finds the program listening on port 3000, includes any worker processes 
 Example output:
 
 ```
-Watching port 3000, window 1000 ms, gauges every 100 ms (Ctrl+C to stop)
-  START LEN_MS  CORES   MEM_AVG   MEM_MAX  RSS_LAST  THREADS    FDS PROCS
-     0s   1001   0.10      17.1      17.6      19.1        1      4     1
-     1s   1001   0.09      17.1      17.7      19.1        1      4     1
+Watching port 3000, window 1000 ms, gauges every 100 ms (press ESC to stop)
+
+Memory metric: PSS (headline); RSS shown for comparison
+  START LEN_MS  CORES    PSS_AVG    PSS_MAX  RSS_LAST  THREADS    FDS PROCS
+     0s   1001   0.10       17.1       17.6      19.1        1      4     1
+     1s   1001   0.09       17.1       17.7      19.1        1      4     1
 ```
 
 Now use your app (click around, or run a load tool against it) and watch the numbers move.
@@ -95,7 +97,6 @@ Now use your app (click around, or run a load tool against it) and watch the num
 |---|---|---|
 | `--port N` | The port your server listens on (required) | none |
 | `--interval MS` | Length of each measurement window, in milliseconds | 1000 |
-| `--sub-interval MS` | How often memory and thread counts are read inside a window | 100 |
 | `--json` | Print one JSON object per window instead of a table (good for scripts) | off |
 | `--help` | Show help | none |
 
@@ -106,7 +107,7 @@ Now use your app (click around, or run a load tool against it) and watch the num
 | `START` | Seconds since the measurement began |
 | `LEN_MS` | The real length of the window (slightly different from the requested one, and it is measured, not assumed) |
 | `CORES` | CPU used during the window. `1.0` means one full CPU core was busy the whole time |
-| `MEM_AVG` / `MEM_MAX` | Average and highest memory during the window, in MB |
+| `PSS_AVG` / `PSS_MAX` (Linux), `PRIVATE_AVG` / `PRIVATE_MAX` (Windows) | Average and highest headline memory during the window, in MB. The column is labeled with the metric in use |
 | `RSS_LAST` | The most recent RSS reading in MB, for comparison with other tools |
 | `THREADS` | Threads in use at the end of the window |
 | `FDS` | Open files and network connections |
@@ -118,7 +119,9 @@ When you stop with Ctrl+C, Scalora prints a summary: total CPU used, average cor
 
 ### Which memory number to trust
 
-Scalora's headline memory number is the app's own footprint, the amount of RAM you would need to provide for it. On Linux that is PSS (explained below). If it cannot be read, Scalora falls back to RSS, which can overstate memory for servers with several workers. Always check which one the output says it is using, and do not compare memory numbers between Windows and Linux too precisely, because the two systems measure memory differently.
+Scalora's headline memory number is the app's own footprint, the amount of RAM you would need to provide for it. On Linux that is PSS (explained below); on Windows it is private bytes. If PSS cannot be read, Scalora falls back to RSS, which can overstate memory for servers with several workers, and shows `RSS` in the column label and `"mem_metric":"rss"` in JSON output. Always check which one the output says it is using, and do not compare memory numbers between Windows and Linux too precisely, because the two systems measure memory differently.
+
+`--json` prints one JSON object per window (schema version 2), including a `"mem_metric"` field set to `"pss"`, `"private"`, or `"rss"`.
 
 ---
 
@@ -236,7 +239,7 @@ Every number Scalora reports will be labeled as one of:
 
 ## Contributing and feedback
 
-Bug reports and ideas are welcome through the repository's Issues page. Please include your operating system, the Scalora version (`scalora --version`) and the exact command you ran.
+Bug reports and ideas are welcome through the repository's Issues page. Please include your operating system, the Scalora version (release tag or `package.json`) and the exact command you ran.
 
 ## License
 

@@ -3,6 +3,9 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <winsock2.h>
 #include <windows.h>
 #include <iphlpapi.h>
@@ -186,6 +189,7 @@ ProcSnapshot read_proc(int pid, bool want_pss, bool want_fds)
     {
         s.rss_kb = static_cast<long>(memory.WorkingSetSize / 1024);
         s.hwm_kb = static_cast<long>(memory.PeakWorkingSetSize / 1024);
+        s.private_kb = static_cast<long>(memory.PrivateUsage / 1024);
     }
 
     if (want_fds)

@@ -6,6 +6,9 @@
   #ifndef NOMINMAX
     #define NOMINMAX
   #endif
+  #ifndef WIN32_LEAN_AND_MEAN
+    #define WIN32_LEAN_AND_MEAN
+  #endif
   #include <windows.h>
 #else
   #include <unistd.h>
@@ -36,7 +39,9 @@ inline Caps setup_console() {
     c.unicode = GetConsoleOutputCP() == CP_UTF8;
     std::atexit(restore_cp);
 #else
-    c.color = c.unicode = isatty(1) && !no_color;
+    const bool tty = isatty(1) != 0;
+    c.color = tty && !no_color;
+    c.unicode = tty;
 #endif
     return c;
 }

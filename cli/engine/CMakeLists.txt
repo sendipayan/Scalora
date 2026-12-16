@@ -3,6 +3,8 @@ cmake_minimum_required(VERSION 3.20)
 
 project(Scalora LANGUAGES CXX)
 
+find_package(Threads REQUIRED)
+
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -29,10 +31,12 @@ add_library(scalora_core
 target_include_directories(scalora_core PUBLIC src)
 
 if(MSVC)
-    target_compile_options(scalora_core PRIVATE /W4)
+    target_compile_options(scalora_core PRIVATE /W4 /utf-8)
 else()
     target_compile_options(scalora_core PRIVATE -Wall -Wextra)
 endif()
+
+target_link_libraries(scalora_core PUBLIC Threads::Threads)
 
 add_executable(scalora-engine
     src/main.cpp
@@ -46,11 +50,12 @@ target_link_libraries(scalora-engine
 )
 
 if(WIN32)
+    target_compile_definitions(scalora_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
     target_link_libraries(scalora_core PRIVATE iphlpapi psapi ws2_32)
 endif()
 
 if(MSVC)
-    target_compile_options(scalora-engine PRIVATE /W4)
+    target_compile_options(scalora-engine PRIVATE /W4 /utf-8)
 else()
     target_compile_options(scalora-engine PRIVATE -Wall -Wextra)
 endif()

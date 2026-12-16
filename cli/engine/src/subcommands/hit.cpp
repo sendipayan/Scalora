@@ -141,7 +141,7 @@ namespace Hit
 
             char mean[32];
             std::snprintf(mean, sizeof mean, "%.2f ms", mean_ms);
-            std::cout << '\r' << "\033[2K"
+            std::cout << '\r' << Colors::CLEAR_LINE
                       << "| " << std::right << std::setw(16) << total << " | "
                       << std::setw(15) << sent << " | "
                       << std::setw(10) << failed << " | "
@@ -309,40 +309,47 @@ namespace Hit
             ready.wait();
             const auto started = Clock::now();
             go_signal.set_value();
-            std::thread progress_thread([&]
+            std::thread progress_thread;
+            if (Colors::enabled())
             {
-                std::cout << "\nLive hit progress (press ESC to stop)\n"
-                          << "+------------------+-----------------+------------+----------------+------------------+\n"
-                          << "| " << std::left << std::setw(16) << "Total requests" << " | "
-                          << std::setw(15) << "Requests sent" << " | "
-                          << std::setw(10) << "Failed" << " | "
-                          << std::setw(14) << "Mean time" << " | "
-                          << std::setw(16) << "Data received" << " |\n"
-                          << "+------------------+-----------------+------------+----------------+------------------+\n"
-                          << std::right;
-                do
+                progress_thread = std::thread([&]
                 {
-                    if (isEscapePressed())
+                    std::cout << "\nLive hit progress (press ESC to stop)\n"
+                              << "+------------------+-----------------+------------+----------------+------------------+\n"
+                              << "| " << std::left << std::setw(16) << "Total requests" << " | "
+                              << std::setw(15) << "Requests sent" << " | "
+                              << std::setw(10) << "Failed" << " | "
+                              << std::setw(14) << "Mean time" << " | "
+                              << std::setw(16) << "Data received" << " |\n"
+                              << "+------------------+-----------------+------------+----------------+------------------+\n"
+                              << std::right;
+                    do
                     {
-                        g_stop.store(true, std::memory_order_relaxed);
-                    }
-                    print_live_progress(
-                        total,
-                        sent_requests.load(std::memory_order_relaxed),
-                        failed_requests.load(std::memory_order_relaxed),
-                        completed_requests.load(std::memory_order_acquire),
-                        total_latency_us.load(std::memory_order_relaxed),
-                        received_bytes.load(std::memory_order_relaxed));
-                    if (!progress_done.load(std::memory_order_acquire))
-                    {
-                        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-                    }
-                } while (!progress_done.load(std::memory_order_acquire));
-                std::cout << '\n';
-            });
+                        if (isEscapePressed())
+                        {
+                            g_stop.store(true, std::memory_order_relaxed);
+                        }
+                        print_live_progress(
+                            total,
+                            sent_requests.load(std::memory_order_relaxed),
+                            failed_requests.load(std::memory_order_relaxed),
+                            completed_requests.load(std::memory_order_acquire),
+                            total_latency_us.load(std::memory_order_relaxed),
+                            received_bytes.load(std::memory_order_relaxed));
+                        if (!progress_done.load(std::memory_order_acquire))
+                        {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                        }
+                    } while (!progress_done.load(std::memory_order_acquire));
+                    std::cout << '\n';
+                });
+            }
             for (auto &thread : threads) thread.join();
-            progress_done.store(true, std::memory_order_release);
-            progress_thread.join();
+            if (progress_thread.joinable())
+            {
+                progress_done.store(true, std::memory_order_release);
+                progress_thread.join();
+            }
             const double seconds = std::max(
                 0.001, std::chrono::duration<double>(Clock::now() - started).count());
 
@@ -425,6 +432,16 @@ namespace Hit
     {
         HitOptions options;
 
+        if (argc >= 3)
+        {
+            const std::string_view first{argv[2]};
+            if (first == "-h" || first == "--help")
+            {
+                Logger::info(Utility::hit_usage_text());
+                return 0;
+            }
+        }
+
         if (argc < 3 || !is_http_target(argv[2]))
         {
             return usage_error(
@@ -437,6 +454,12 @@ namespace Hit
         for (int i = 3; i < argc; ++i)
         {
             const std::string_view argument{argv[i]};
+
+            if (argument == "-h" || argument == "--help")
+            {
+                Logger::info(Utility::hit_usage_text());
+                return 0;
+            }
 
             if (argument == "-n" || argument == "-c" ||
                 argument == "-m" || argument == "-b")

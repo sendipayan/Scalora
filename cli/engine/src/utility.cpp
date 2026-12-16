@@ -21,7 +21,8 @@ namespace Utility{
                Colors::GREEN +  "  -n <no.>          " + Colors::RESET + "No. of Requests (required)\n" +
                Colors::YELLOW + "  -c <no.>          " + Colors::RESET + "No. of concurrent Requests (default: 1)\n" +
                Colors::YELLOW + "  -m <method>       " + Colors::RESET + "Req method (default: GET)\n" +
-               Colors::YELLOW + "  -b <body>         " + Colors::RESET + "Req body (default: none)\n";
+               Colors::YELLOW + "  -b <body>         " + Colors::RESET + "Req body (default: none)\n" +
+               Colors::CYAN + "  -h, --help        " + Colors::RESET + "Show this help message\n";
     };
 
     std::string watch_usage_text(){
@@ -30,7 +31,8 @@ namespace Utility{
                Colors::GRAY + "Options:\n" +
                Colors::GREEN + "  --port <port>     " + Colors::RESET + "Port to inspect (required, 1-65535)\n" +
                Colors::YELLOW + "  --interval <ms>   " + Colors::RESET + "Sample interval in ms (default: 1000)\n" +
-               Colors::YELLOW + "  --json            " + Colors::RESET + "Print one JSON line per sample\n" ;
+               Colors::YELLOW + "  --json            " + Colors::RESET + "Print one JSON line per sample\n" +
+               Colors::CYAN + "  -h, --help        " + Colors::RESET + "Show this help message\n";
     };
 
     bool parse_positive_int(std::string_view text, int &value)

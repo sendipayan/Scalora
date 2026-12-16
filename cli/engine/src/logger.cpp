@@ -25,23 +25,27 @@ namespace Logger {
     }
 
     void success(const std::string& message) {
-        std::cout << Colors::GREEN << "Success\n" << Colors::RESET
-                  << message << '\n';
+        if (Colors::enabled())
+            std::cout << Colors::GREEN << "Success\n" << Colors::RESET;
+        std::cout << message << '\n';
     }
 
     void error(const std::string& message) {
-        std::cerr << Colors::RED << "Error\n" << Colors::RESET
-                  << message << '\n';
+        if (Colors::enabled())
+            std::cerr << Colors::RED << "Error\n" << Colors::RESET;
+        std::cerr << message << '\n';
     }
 
     void info(const std::string& message) {
-        std::cout << Colors::CYAN << "[i] Info\n" << Colors::RESET
-                  << message << '\n';
+        if (Colors::enabled())
+            std::cout << Colors::CYAN << "[i] Info\n" << Colors::RESET;
+        std::cout << message << '\n';
     }
 
     void warning(const std::string& message) {
-        std::cout << Colors::YELLOW << "Warning\n" << Colors::RESET
-                  << message << '\n';
+        if (Colors::enabled())
+            std::cout << Colors::YELLOW << "Warning\n" << Colors::RESET;
+        std::cout << message << '\n';
     }
 
 }

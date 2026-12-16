@@ -11,9 +11,25 @@
 
 int main(int argc, char **argv)
 {
-    auto caps = fancy::setup_console();   // from the earlier step
-    Colors::enable(caps.color);  
-    Logger::banner(caps.unicode);
+    auto caps = fancy::setup_console();
+    Colors::enable(caps.color);
+
+    bool json_output = false;
+    for (int i = 2; i < argc; ++i)
+    {
+        if (std::string_view{argv[i]} == "--json")
+        {
+            json_output = true;
+            break;
+        }
+    }
+
+    // Banner is for interactive terminal runs only: never in JSON or pipes,
+    // and Colors::enabled() is already false for pipes, NO_COLOR and SCALORA_ASCII.
+    if (Colors::enabled() && !json_output)
+    {
+        Logger::banner(caps.unicode);
+    }
 
     using Command = std::function<int(int, char **)>;
 

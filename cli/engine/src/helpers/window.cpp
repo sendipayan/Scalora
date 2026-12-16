@@ -49,13 +49,15 @@ namespace
 {
     struct Gauges
     {
-        long rss = 0, hwm = 0, pss = -1, threads = 0, fds = -1;
+        long rss = 0, hwm = 0, pss = -1, priv = -1, threads = 0, fds = -1;
     };
 
     Gauges read_gauges(const std::set<int> &roots, bool &any)
     {
         Gauges g;
         any = false;
+        bool pss_ok = true, priv_ok = true;
+        long pss_sum = 0, priv_sum = 0;
         for (int pid : process_tree(roots))
         {
             ProcSnapshot s = read_proc(pid, true, true);
@@ -65,10 +67,15 @@ namespace
             g.rss += s.rss_kb;
             g.hwm += s.hwm_kb;
             g.threads += s.threads;
-            if (s.pss_kb >= 0)
-                g.pss = (g.pss < 0 ? 0 : g.pss) + s.pss_kb;
+            if (s.pss_kb >= 0) pss_sum += s.pss_kb; else pss_ok = false;
+            if (s.private_kb >= 0) priv_sum += s.private_kb; else priv_ok = false;
             if (s.fds >= 0)
                 g.fds = (g.fds < 0 ? 0 : g.fds) + s.fds;
+        }
+        if (any)
+        {
+            if (pss_ok) g.pss = pss_sum;
+            if (priv_ok) g.priv = priv_sum;
         }
         return g;
     }
@@ -93,7 +100,7 @@ WindowResult WindowSampler::run_window(int interval_ms, const std::atomic<bool> 
     const auto sub = std::chrono::milliseconds(sub_ms_);
 
     // Gauges are read several times inside the window; counters only at the edges.
-    std::vector<long> rss, pss, thr, fds, hwm;
+    std::vector<long> rss, pss, priv, thr, fds, hwm;
     for (auto planned = std::min(sub, interval);; planned = std::min(planned + sub, interval))
     {
         std::this_thread::sleep_until(start.t + planned);
@@ -111,6 +118,8 @@ WindowResult WindowSampler::run_window(int interval_ms, const std::atomic<bool> 
             hwm.push_back(g.hwm);
             if (g.pss >= 0)
                 pss.push_back(g.pss);
+            if (g.priv >= 0)
+                priv.push_back(g.priv);
             if (g.fds >= 0)
                 fds.push_back(g.fds);
         }
@@ -130,10 +139,24 @@ WindowResult WindowSampler::run_window(int interval_ms, const std::atomic<bool> 
     w.len_ms = std::chrono::duration<double, std::milli>(end.t - start.t).count();
     w.sub_samples = static_cast<int>(rss.size());
     w.rss_kb = summarize(rss);
-    w.pss_kb = summarize(pss);
     w.threads = summarize(thr);
     w.fds = summarize(fds);
     w.hwm_kb_max = hwm.empty() ? 0 : *std::max_element(hwm.begin(), hwm.end());
+    if (!priv.empty() && priv.size() == rss.size())
+    {
+        w.mem_metric = MemMetric::Private;
+        w.mem_kb = summarize(priv);
+    }
+    else if (!pss.empty() && pss.size() == rss.size())
+    {
+        w.mem_metric = MemMetric::Pss;
+        w.mem_kb = summarize(pss);
+    }
+    else
+    {
+        w.mem_metric = MemMetric::Rss;
+        w.mem_kb = summarize(rss);
+    }
     w.workers = static_cast<int>(end.procs.size());
 
     // Restart: no root in common means counters belong to a different process.

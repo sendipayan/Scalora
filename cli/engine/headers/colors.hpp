@@ -19,6 +19,7 @@ namespace detail {
     inline constexpr char YELLOW_[]      = "\033[33m";
     inline constexpr char GRAY_[]        = "\033[90m";
     inline constexpr char BOLD_PURPLE_[] = "\033[1;38;2;167;139;250m";
+    inline constexpr char CLEAR_LINE_[]  = "\033[2K";
 }  // namespace detail
 
 // The names used everywhere else in the code. Start with color on.
@@ -29,6 +30,7 @@ inline const char* CYAN        = detail::CYAN_;
 inline const char* YELLOW      = detail::YELLOW_;
 inline const char* GRAY        = detail::GRAY_;
 inline const char* BOLD_PURPLE = detail::BOLD_PURPLE_;
+inline const char* CLEAR_LINE  = detail::CLEAR_LINE_;
 
 inline bool g_enabled = true;
 
@@ -43,6 +45,7 @@ inline void enable(bool on) {
     YELLOW      = on ? detail::YELLOW_      : "";
     GRAY        = on ? detail::GRAY_        : "";
     BOLD_PURPLE = on ? detail::BOLD_PURPLE_ : "";
+    CLEAR_LINE  = on ? detail::CLEAR_LINE_  : "";
 }
 
 inline bool enabled() { return g_enabled; }

@@ -8,7 +8,8 @@ struct ProcSnapshot {
     int  ppid = 0;
     long rss_kb = 0;
     long hwm_kb = 0;                 // kernel's own peak RSS for this process
-    long pss_kb = -1;                // -1 = not requested or no permission
+    long pss_kb = -1;                // Linux PSS; -1 = not requested or no permission
+    long private_kb = -1;            // Windows private bytes; -1 = not available
     int  threads = 0;
     int  fds = -1;                   // -1 = not requested or no permission
     unsigned long long ticks = 0;        // utime + stime (counter)

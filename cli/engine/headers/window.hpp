@@ -10,6 +10,17 @@ struct Stat3 {                    // a gauge summarized over one window
     long last = -1, avg = -1, max = -1;   // -1 = unavailable
 };
 
+enum class MemMetric { Pss, Private, Rss };
+
+inline const char* mem_metric_name(MemMetric m) {
+    switch (m) {
+    case MemMetric::Pss:     return "pss";
+    case MemMetric::Private: return "private";
+    case MemMetric::Rss:     return "rss";
+    }
+    return "rss";
+}
+
 struct Window {
     double start_s = 0;           // seconds since the sampler was created
     double len_ms = 0;            // REAL elapsed time, not the requested interval
@@ -20,8 +31,10 @@ struct Window {
     double cpu_cores = 0;         // cpu_seconds / window length; 1.0 = one full core
 
     // gauges (summed over the process tree at each sub-sample)
-    Stat3 rss_kb, pss_kb;
-    long  hwm_kb_max = 0;         // kernel peak RSS summed over the tree
+    Stat3 mem_kb;                 // headline memory metric (PSS, private, or RSS fallback)
+    MemMetric mem_metric = MemMetric::Rss;
+    Stat3 rss_kb;
+    long  hwm_kb_max = 0;         // kernel peak RSS (Windows: peak working set)
     Stat3 threads, fds;
 
     // churn
