@@ -48,4 +48,5 @@ private:
     std::intptr_t sock_ = -1;
     std::string buf_;
     bool saw_bytes_ = false;                        // any response byte this attempt
+    bool timed_out_ = false;                        // last socket wait hit the timeout
 };

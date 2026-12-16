@@ -23,6 +23,7 @@ namespace Utility{
                Colors::YELLOW + "  -m <method>       " + Colors::RESET + "Req method (default: GET)\n" +
                Colors::YELLOW + "  -b <body>         " + Colors::RESET + "Req body (default: none)\n" +
                Colors::YELLOW + "  -H <header>       " + Colors::RESET + "Extra header \"Name: value\" (repeatable, e.g. Authorization)\n" +
+               Colors::YELLOW + "  --timeout <ms>    " + Colors::RESET + "Per-request timeout in ms (default: 10000)\n" +
                Colors::CYAN + "  -h, --help        " + Colors::RESET + "Show this help message\n";
     };
 

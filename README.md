@@ -142,6 +142,7 @@ scalora hit http://localhost:3000/ -n 100 -c 10
 | `-m METHOD` | HTTP method: GET, HEAD, POST, PUT, DELETE, OPTIONS, TRACE, PATCH | GET |
 | `-b BODY` | Request body, passed as one string | none |
 | `-H "Name: value"` | Extra request header, repeatable (for example `Authorization: Bearer <token>`) | none |
+| `--timeout MS` | How long one send or receive may wait for the server, in milliseconds | 10000 |
 | `-h`, `--help` | Show help | none |
 
 When `-b` is given without a `Content-Type` header, Scalora guesses `application/json` if the body starts with `{` or `[`, and `text/plain` otherwise. Use `-H "Content-Type: ..."` to set any content type yourself, such as `application/xml`, `application/x-www-form-urlencoded`, or `multipart/form-data; boundary=...`; your header replaces the guess.
@@ -149,6 +150,8 @@ When `-b` is given without a `Content-Type` header, Scalora guesses `application
 `-H` can also override Scalora's default `Host`, `User-Agent` and `Accept` headers. Header values are never printed in the hit report, so tokens stay out of logs. `Content-Length` is always calculated from `-b` and cannot be set with `-H`.
 
 `Completed` counts only 2xx responses. Failed responses still appear under `Status` and `Errors`, but they are left out of the latency percentiles. If no request succeeds, the latency line shows `error: no successful responses` and Scalora exits with code 1.
+
+`--timeout` applies to each individual send and receive, not to the whole request. A slow server can therefore keep one request alive longer than the timeout as long as it keeps sending data. A request that waits longer than the timeout for the next chunk fails as a transport error.
 
 Examples:
 

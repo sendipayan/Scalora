@@ -32,6 +32,8 @@ namespace Hit
             return Utility::usage_error(message, "hit");
         }
 
+        constexpr int kDefaultTimeoutMs = 10000; // default per send/receive wait
+
         enum class HttpMethod
         {
             Get,
@@ -50,6 +52,7 @@ namespace Hit
             std::string url;
             int requests = 0;
             int concurrency = 1;
+            int timeout_ms = kDefaultTimeoutMs;
             HttpMethod method = HttpMethod::Get;
             std::string body;
             std::vector<std::string> headers;   // extra -H headers, canonical "Name: value"
@@ -125,7 +128,6 @@ namespace Hit
         using Clock = std::chrono::steady_clock;
 
         constexpr int kMaxConcurrency = 2000;   // one thread per connection for now
-        constexpr int kTimeoutMs = 10000;       // per-request timeout
 
         std::atomic<bool> g_stop{false};
         void on_signal(int) { g_stop = true; }
@@ -307,7 +309,7 @@ namespace Hit
             const std::string request = build_request(method, url, headers, options.body);
 
             {   // fail fast with a clear message instead of reporting 100% errors
-                HttpClient probe(url.host, url.port, kTimeoutMs);
+                HttpClient probe(url.host, url.port, options.timeout_ms);
                 if (!probe.connect(error))
                 {
                     return fail("cannot connect to " + url.host + ":" + url.port + " (" + error + ")");
@@ -340,7 +342,7 @@ namespace Hit
                 threads.emplace_back([&, w]
                 {
                     WorkerStats &st = stats[static_cast<std::size_t>(w)];
-                    HttpClient client(url.host, url.port, kTimeoutMs);
+                    HttpClient client(url.host, url.port, options.timeout_ms);
                     std::string connect_error;
                     client.connect(connect_error);   // pre-connect, so the timing starts clean
                     ready.count_down();
@@ -546,7 +548,8 @@ namespace Hit
             }
 
             if (argument == "-n" || argument == "-c" ||
-                argument == "-m" || argument == "-b" || argument == "-H")
+                argument == "-m" || argument == "-b" || argument == "-H" ||
+                argument == "--timeout")
             {
                 if (i + 1 >= argc)
                 {
@@ -556,7 +559,8 @@ namespace Hit
                 }
 
                 const std::string_view value{argv[++i]};
-                if (argument == "-n" || argument == "-c")
+                if (argument == "-n" || argument == "-c" ||
+                    argument == "--timeout")
                 {
                     int parsed_value = 0;
                     if (!Utility::parse_positive_int(value, parsed_value))
@@ -571,9 +575,13 @@ namespace Hit
                     {
                         options.requests = parsed_value;
                     }
-                    else
+                    else if (argument == "-c")
                     {
                         options.concurrency = parsed_value;
+                    }
+                    else
+                    {
+                        options.timeout_ms = parsed_value;
                     }
                 }
                 else if (argument == "-m")

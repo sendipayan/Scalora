@@ -189,7 +189,12 @@ bool HttpClient::write_all(const std::string& data, std::string& err) {
     while (off < data.size()) {
         auto n = ::send(static_cast<sock_t>(sock_), data.data() + off,
                         static_cast<int>(data.size() - off), kSendFlags);
-        if (n <= 0) { int e = last_err(); err = is_timeout(e) ? "send timeout" : "send failed: " + err_text(e); return false; }
+        if (n <= 0) {
+            int e = last_err();
+            timed_out_ = is_timeout(e);
+            err = timed_out_ ? "send timeout" : "send failed: " + err_text(e);
+            return false;
+        }
         off += static_cast<size_t>(n);
     }
     return true;
@@ -201,7 +206,8 @@ int HttpClient::recv_more(std::string& err) {
     if (n > 0) { buf_.append(tmp, static_cast<size_t>(n)); saw_bytes_ = true; return 1; }
     if (n == 0) return 0;
     int e = last_err();
-    err = is_timeout(e) ? "timeout" : "recv failed: " + err_text(e);
+    timed_out_ = is_timeout(e);
+    err = timed_out_ ? "timeout" : "recv failed: " + err_text(e);
     return -1;
 }
 
@@ -307,8 +313,9 @@ HttpResult HttpClient::send(const std::string& request, bool head_request) {
         std::string err;
         if (!reused && !connect(err)) { r.error = err; return r; }
         saw_bytes_ = false;
+        timed_out_ = false;
         if (write_all(request, err) && read_response(r, head_request, err)) { r.ok = true; return r; }
-        const bool stale = reused && !saw_bytes_;           // idle keep-alive closed by the server
+        const bool stale = reused && !saw_bytes_ && !timed_out_;  // idle keep-alive closed by the server
         close();
         if (!stale) { r.ok = false; r.error = err; return r; }
         // stale keep-alive connection: retry once on a fresh connection
