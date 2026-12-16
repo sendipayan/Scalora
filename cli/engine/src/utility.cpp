@@ -22,6 +22,7 @@ namespace Utility{
                Colors::YELLOW + "  -c <no.>          " + Colors::RESET + "No. of concurrent Requests (default: 1)\n" +
                Colors::YELLOW + "  -m <method>       " + Colors::RESET + "Req method (default: GET)\n" +
                Colors::YELLOW + "  -b <body>         " + Colors::RESET + "Req body (default: none)\n" +
+               Colors::YELLOW + "  -H <header>       " + Colors::RESET + "Extra header \"Name: value\" (repeatable, e.g. Authorization)\n" +
                Colors::CYAN + "  -h, --help        " + Colors::RESET + "Show this help message\n";
     };
 

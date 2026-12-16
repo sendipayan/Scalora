@@ -125,6 +125,41 @@ Scalora's headline memory number is the app's own footprint, the amount of RAM y
 
 ---
 
+## Quick start: `scalora hit`
+
+`scalora hit` sends a fixed number of requests to an HTTP URL and reports speed, delay and errors.
+
+```
+scalora hit http://localhost:3000/ -n 100 -c 10
+```
+
+### Options
+
+| Option | Meaning | Default |
+|---|---|---|
+| `-n N` | Number of requests to send (required) | none |
+| `-c N` | Concurrent connections (1 to 2000, and no more than `-n`) | 1 |
+| `-m METHOD` | HTTP method: GET, HEAD, POST, PUT, DELETE, OPTIONS, TRACE, PATCH | GET |
+| `-b BODY` | Request body, passed as one string | none |
+| `-H "Name: value"` | Extra request header, repeatable (for example `Authorization: Bearer <token>`) | none |
+| `-h`, `--help` | Show help | none |
+
+When `-b` is given without a `Content-Type` header, Scalora guesses `application/json` if the body starts with `{` or `[`, and `text/plain` otherwise. Use `-H "Content-Type: ..."` to set any content type yourself, such as `application/xml`, `application/x-www-form-urlencoded`, or `multipart/form-data; boundary=...`; your header replaces the guess.
+
+`-H` can also override Scalora's default `Host`, `User-Agent` and `Accept` headers. Header values are never printed in the hit report, so tokens stay out of logs. `Content-Length` is always calculated from `-b` and cannot be set with `-H`.
+
+Examples:
+
+```
+scalora hit http://localhost:3000/api/items -n 50 -m POST -H "Authorization: Bearer your-token" -H "Content-Type: application/json" -b '{"name":"test"}'
+```
+
+```
+scalora hit http://localhost:3000/form -n 20 -m POST -H "Content-Type: application/x-www-form-urlencoded" -b "name=test&age=1"
+```
+
+---
+
 ## What Scalora will do (the plan)
 
 Scalora is being built in stages. Each stage produces something you can run.

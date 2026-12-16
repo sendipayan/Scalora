@@ -113,9 +113,19 @@ bool parse_url(const std::string& url, UrlParts& out, std::string& err) {
 
 std::string build_request(const std::string& method, const UrlParts& url,
                           const std::vector<std::string>& headers, const std::string& body) {
+    auto has_header = [&](const char* name) {
+        for (const auto& h : headers) {
+            const size_t colon = h.find(':');
+            if (colon != std::string::npos && lower(trim(h.substr(0, colon))) == name)
+                return true;
+        }
+        return false;
+    };
+
     std::string r = method + " " + url.path + " HTTP/1.1\r\n";
-    r += "Host: " + url.host_header + "\r\n";
-    r += "User-Agent: scalora-hit/0.1\r\nAccept: */*\r\n";
+    if (!has_header("host"))        r += "Host: " + url.host_header + "\r\n";
+    if (!has_header("user-agent"))  r += "User-Agent: scalora-hit/0.1\r\n";
+    if (!has_header("accept"))      r += "Accept: */*\r\n";
     for (const auto& h : headers) r += h + "\r\n";
     // POST/PUT/PATCH must always carry Content-Length, even for an empty body.
     if (!body.empty() || method == "POST" || method == "PUT" || method == "PATCH")

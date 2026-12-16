@@ -52,6 +52,7 @@ namespace Hit
             int concurrency = 1;
             HttpMethod method = HttpMethod::Get;
             std::string body;
+            std::vector<std::string> headers;   // extra -H headers, canonical "Name: value"
         };
 
         bool parse_http_method(std::string_view input, HttpMethod &method)
@@ -187,7 +188,7 @@ namespace Hit
             return static_cast<double>(microseconds) / 1000.0;
         }
 
-        // No -H option exists, so pick a sensible Content-Type for -b bodies.
+        // Auto-pick a Content-Type for -b bodies when the user did not pass -H "Content-Type: ...".
         std::string guess_content_type(const std::string &body)
         {
             const auto first = body.find_first_not_of(" \t\r\n");
@@ -196,6 +197,82 @@ namespace Hit
                 return "application/json";
             }
             return "text/plain";
+        }
+
+        std::string_view trim_ows(std::string_view text)
+        {
+            while (!text.empty() && (text.front() == ' ' || text.front() == '\t'))
+                text.remove_prefix(1);
+            while (!text.empty() && (text.back() == ' ' || text.back() == '\t'))
+                text.remove_suffix(1);
+            return text;
+        }
+
+        bool valid_header_name(std::string_view name)
+        {
+            if (name.empty()) return false;
+            for (unsigned char c : name)
+            {
+                if (std::isalnum(c)) continue;
+                switch (c)
+                {
+                case '!': case '#': case '$': case '%': case '&': case '\'':
+                case '*': case '+': case '-': case '.': case '^': case '_':
+                case '`': case '|': case '~':
+                    break;
+                default:
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        bool parse_custom_header(std::string_view input, std::string &canonical, std::string &error)
+        {
+            for (unsigned char c : input)
+            {
+                if (c == '\r' || c == '\n' || c == '\0' ||
+                    (c < 0x20 && c != '\t') || c == 0x7f)
+                {
+                    error = "header contains control characters";
+                    return false;
+                }
+            }
+
+            const size_t colon = input.find(':');
+            if (colon == std::string_view::npos)
+            {
+                error = "expects \"Name: value\"";
+                return false;
+            }
+
+            const std::string_view name = trim_ows(input.substr(0, colon));
+            const std::string_view value = trim_ows(input.substr(colon + 1));
+            if (!valid_header_name(name))
+            {
+                error = "invalid header name: " + std::string(name);
+                return false;
+            }
+            if (Utility::toLower(std::string(name)) == "content-length")
+            {
+                error = "cannot set Content-Length; use -b to set the body";
+                return false;
+            }
+
+            canonical = std::string(name) + ": " + std::string(value);
+            return true;
+        }
+
+        bool has_header_named(const std::vector<std::string> &headers, std::string_view wanted)
+        {
+            for (const auto &header : headers)
+            {
+                const size_t colon = header.find(':');
+                if (colon == std::string::npos) continue;
+                if (Utility::toLower(header.substr(0, colon)) == std::string(wanted))
+                    return true;
+            }
+            return false;
         }
 
         int run_hit(const HitOptions &options)
@@ -222,8 +299,8 @@ namespace Hit
 
             const std::string method = http_method_name(options.method);
             const bool head_request = options.method == HttpMethod::Head;
-            std::vector<std::string> headers;
-            if (!options.body.empty())
+            std::vector<std::string> headers = options.headers;
+            if (!options.body.empty() && !has_header_named(headers, "content-type"))
             {
                 headers.push_back("Content-Type: " + guess_content_type(options.body));
             }
@@ -462,7 +539,7 @@ namespace Hit
             }
 
             if (argument == "-n" || argument == "-c" ||
-                argument == "-m" || argument == "-b")
+                argument == "-m" || argument == "-b" || argument == "-H")
             {
                 if (i + 1 >= argc)
                 {
@@ -500,6 +577,17 @@ namespace Hit
                             "unsupported HTTP method: " +
                             std::string(Colors::RED) + std::string(value));
                     }
+                }
+                else if (argument == "-H")
+                {
+                    std::string header, error;
+                    if (!parse_custom_header(value, header, error))
+                    {
+                        return usage_error(
+                            std::string(Colors::RED) + "-H" + Colors::RESET +
+                            " " + error);
+                    }
+                    options.headers.push_back(header);
                 }
                 else
                 {
