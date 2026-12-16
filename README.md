@@ -141,13 +141,34 @@ scalora hit http://localhost:3000/ -n 100 -c 10
 | `-c N` | Concurrent connections (1 to 2000, and no more than `-n`) | 1 |
 | `-m METHOD` | HTTP method: GET, HEAD, POST, PUT, DELETE, OPTIONS, TRACE, PATCH | GET |
 | `-b BODY` | Request body, passed as one string | none |
+| `--body-file PATH` | Read the request body from a file and send it byte for byte | none |
 | `-H "Name: value"` | Extra request header, repeatable (for example `Authorization: Bearer <token>`) | none |
 | `--timeout MS` | How long one send or receive may wait for the server, in milliseconds | 10000 |
 | `-h`, `--help` | Show help | none |
 
-When `-b` is given without a `Content-Type` header, Scalora guesses `application/json` if the body starts with `{` or `[`, and `text/plain` otherwise. Use `-H "Content-Type: ..."` to set any content type yourself, such as `application/xml`, `application/x-www-form-urlencoded`, or `multipart/form-data; boundary=...`; your header replaces the guess.
+When `-b` or `--body-file` is given without a `Content-Type` header, Scalora guesses `application/json` if the body starts with `{` or `[`, and `text/plain` otherwise. Use `-H "Content-Type: ..."` to set any content type yourself, such as `application/xml`, `application/x-www-form-urlencoded`, or `multipart/form-data; boundary=...`; your header replaces the guess.
 
-`-H` can also override Scalora's default `Host`, `User-Agent` and `Accept` headers. Header values are never printed in the hit report, so tokens stay out of logs. `Content-Length` is always calculated from `-b` and cannot be set with `-H`.
+`--body-file` reads the file as raw bytes, so newlines and indentation in a JSON file are preserved. `Content-Length` is the file size, and the content-type guess works the same way as with `-b`. The report shows the file name and size instead of the body. `-b` and `--body-file` cannot be used together, and a missing or unreadable file stops the run with an error.
+
+`-H` can also override Scalora's default `Host`, `User-Agent` and `Accept` headers. Header values are never printed in the hit report, so tokens stay out of logs. `Content-Length` is always calculated from the body and cannot be set with `-H`.
+
+**Quoting on Windows PowerShell.** Windows PowerShell 5.1 removes the double quotes that are inside an argument passed to a native program. This command does not send valid JSON:
+
+```
+scalora hit http://localhost:3000/api/items -m POST -b '{"name":"test"}'
+```
+
+The server receives `{name:test}`. Use one of these forms instead:
+
+```
+# escape the inner quotes
+scalora hit http://localhost:3000/api/items -m POST -b '{\"name\":\"test\"}'
+
+# or keep the JSON in a file (recommended)
+scalora hit http://localhost:3000/api/items -m POST --body-file payload.json
+```
+
+PowerShell 7.3 and later handle native arguments differently and usually do not need the backslashes. Bash and Linux shells pass arguments directly, so the unescaped form works there.
 
 `Completed` counts only 2xx responses. Failed responses still appear under `Status` and `Errors`, but they are left out of the latency percentiles. If no request succeeds, the latency line shows `error: no successful responses` and Scalora exits with code 1.
 
@@ -161,6 +182,11 @@ scalora hit http://localhost:3000/api/items -n 50 -m POST -H "Authorization: Bea
 
 ```
 scalora hit http://localhost:3000/form -n 20 -m POST -H "Content-Type: application/x-www-form-urlencoded" -b "name=test&age=1"
+```
+
+```
+# body from a file; works the same on every shell
+scalora hit http://localhost:3000/api/items -n 50 -m POST -H "Content-Type: application/json" --body-file payload.json
 ```
 
 ---

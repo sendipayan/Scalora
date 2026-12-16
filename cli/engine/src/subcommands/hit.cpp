@@ -13,9 +13,12 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
+#include <exception>
+#include <fstream>
 #include <future>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <latch>
 #include <map>
 #include <string>
@@ -55,6 +58,9 @@ namespace Hit
             int timeout_ms = kDefaultTimeoutMs;
             HttpMethod method = HttpMethod::Get;
             std::string body;
+            bool body_set = false;              // -b was given (even if empty)
+            bool body_from_file = false;        // --body-file was given
+            std::string body_file;              // --body-file source path
             std::vector<std::string> headers;   // extra -H headers, canonical "Name: value"
         };
 
@@ -465,6 +471,22 @@ namespace Hit
             const std::uint64_t completed = success;
             const bool interrupted = g_stop.load();
 
+            std::string body_label;
+            if (options.body_from_file)
+            {
+                // Never dump a whole file into the report.
+                body_label = options.body_file + " (" +
+                             std::to_string(options.body.size()) + " bytes)";
+            }
+            else if (options.body.empty())
+            {
+                body_label = "(none)";
+            }
+            else
+            {
+                body_label = options.body;
+            }
+
             // ---- report ----
             std::cout << '\n'
                       << Colors::CYAN << "Hit report" << Colors::RESET
@@ -473,7 +495,7 @@ namespace Hit
             std::cout << Colors::GRAY << "Method       " << Colors::RESET << method
                       << Colors::GRAY << "   Concurrency " << Colors::RESET << workers
                       << Colors::GRAY << "   Body " << Colors::RESET
-                      << (options.body.empty() ? "(none)" : options.body) << '\n';
+                      << body_label << '\n';
 
             char line[256];
             std::snprintf(line, sizeof line, "%llu of %d requests in %.2f s  ->  %.1f req/s",
@@ -564,7 +586,7 @@ namespace Hit
 
             if (argument == "-n" || argument == "-c" ||
                 argument == "-m" || argument == "-b" || argument == "-H" ||
-                argument == "--timeout")
+                argument == "--timeout" || argument == "--body-file")
             {
                 if (i + 1 >= argc)
                 {
@@ -619,9 +641,29 @@ namespace Hit
                     }
                     options.headers.push_back(header);
                 }
+                else if (argument == "--body-file")
+                {
+                    if (options.body_set)
+                    {
+                        return usage_error(
+                            std::string(Colors::RED) + "--body-file" + Colors::RESET +
+                            " cannot be used together with " +
+                            std::string(Colors::GREEN) + "-b" + Colors::RESET);
+                    }
+                    options.body_file = value;
+                    options.body_from_file = true;
+                }
                 else
                 {
+                    if (options.body_from_file)
+                    {
+                        return usage_error(
+                            std::string(Colors::GREEN) + "-b" + Colors::RESET +
+                            " cannot be used together with " +
+                            std::string(Colors::RED) + "--body-file" + Colors::RESET);
+                    }
                     options.body = value;
+                    options.body_set = true;
                 }
 
                 continue;
@@ -652,6 +694,34 @@ namespace Hit
                 std::to_string(options.concurrency) + ") cannot be greater than " +
                 std::string(Colors::GREEN) + "-n" + Colors::RESET + " (" +
                 std::to_string(options.requests) + ")");
+        }
+
+        if (options.body_from_file)
+        {
+            // Read the body verbatim so newlines, indentation and non-ASCII bytes
+            // survive without going through a shell argument parser.
+            std::ifstream input(options.body_file, std::ios::binary);
+            if (!input)
+            {
+                return fail("cannot read body file: " + options.body_file);
+            }
+
+            try
+            {
+                options.body.assign(std::istreambuf_iterator<char>(input),
+                                    std::istreambuf_iterator<char>());
+            }
+            catch (const std::exception &)
+            {
+                // libstdc++ throws from the file buffer when the path is not a
+                // readable regular file (for example a directory).
+                return fail("cannot read body file: " + options.body_file);
+            }
+
+            if (input.bad())
+            {
+                return fail("cannot read body file: " + options.body_file);
+            }
         }
 
         return run_hit(options);
