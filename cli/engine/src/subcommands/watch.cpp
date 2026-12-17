@@ -100,9 +100,10 @@ namespace Watch
                 continue;
             }
 
-            if (argument == "--port" || argument == "--interval")
+            if (argument == "--port" || argument == "--interval" || argument == "-n")
             {
                 const bool is_port = argument == "--port";
+                const bool is_interval = argument == "--interval";
 
                 if (i + 1 >= argc)
                 {
@@ -135,9 +136,13 @@ namespace Watch
                     options.port = value;
                     has_port = true;
                 }
-                else
+                else if (is_interval)
                 {
                     options.interval_ms = value;
+                }
+                else
+                {
+                    options.windows = value;
                 }
 
                 continue;
@@ -182,7 +187,8 @@ namespace Watch
             std::cout
                 << "Watching port " << Colors::GREEN << o.port
                 << Colors::RESET << ", window " << Colors::GREEN << o.interval_ms
-                << Colors::RESET << " ms, gauges every " << Colors::GREEN << o.sub_interval_ms
+                << Colors::RESET << " ms, for " << Colors::GREEN << o.windows
+                << Colors::RESET << " windows, gauges every " << Colors::GREEN << o.sub_interval_ms
                 << Colors::GRAY << " ms (press " << Colors::RED << "ESC"
                 << Colors::GRAY << " to stop)\n\n"
                 << Colors::RESET;
@@ -195,7 +201,7 @@ namespace Watch
         double total_cpu = 0, total_ms = 0;
         int windows = 0, restarts = 0;
 
-        while (!g_stop)
+        while (!g_stop && windows < o.windows)
         {
             if (isEscapePressed())
             {

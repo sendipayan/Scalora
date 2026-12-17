@@ -30,10 +30,11 @@ namespace Utility{
 
     std::string watch_usage_text(){
         return std::string(Colors::RESET) + "scalora" + Colors::GREEN + " watch" +
-               Colors::RESET + "    Measure CPU, memory, threads, and file descriptors.\n" +
+               Colors::RESET + "    Measure CPU, memory, threads, and file descriptors over a set number of windows.\n" +
                Colors::GRAY + "Options:\n" +
                Colors::GREEN + "  --port <port>     " + Colors::RESET + "Port to inspect (required, 1-65535)\n" +
                Colors::YELLOW + "  --interval <ms>   " + Colors::RESET + "Sample interval in ms (default: 1000)\n" +
+               Colors::YELLOW + "  -n <count>        " + Colors::RESET + "Number of measurement windows to print (default: 60)\n" +
                Colors::YELLOW + "  --json            " + Colors::RESET + "Print one JSON line per sample\n" +
                Colors::CYAN + "  -h, --help        " + Colors::RESET + "Show this help message\n";
     };

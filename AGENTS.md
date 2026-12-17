@@ -12,11 +12,10 @@ Read when needed (not auto-loaded):
 
 ## Rules
 - Analyze first: write findings to WIRING_REPORT.md before editing any code.
-- Paths like scalora-engine/ and hit-update/ in the docs live under _handoff/.
 - Keep the owner's hand-written command parser and headers; do not add CLI11 to the product.
 - OS-specific code goes in separate files chosen by CMake.
 - Never print raw ANSI codes; use Colors::.
-- Make one git commit per step, and stop after each step for review.
+= Don't make any git commits
 
 ## Build (fill in after the inventory)
 - Linux (WSL): cmake -S cli/engine -B cli/engine/build && cmake --build cli/engine/build
