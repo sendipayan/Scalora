@@ -9,6 +9,7 @@
 #include <string>
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <cstdio>
 #include <iostream>
 
@@ -114,13 +115,29 @@ namespace Watch
 
                 int value = 0;
 
-                if (!Utility::parse_positive_int(argv[++i], value))
+                const std::string_view value_text{argv[++i]};
+                bool valid_value = false;
+                if (argument == "-n")
+                {
+                    const auto parsed = std::from_chars(
+                        value_text.data(), value_text.data() + value_text.size(), value);
+                    valid_value = !value_text.empty() && parsed.ec == std::errc{} &&
+                                  parsed.ptr == value_text.data() + value_text.size() &&
+                                  value >= 0;
+                }
+                else
+                {
+                    valid_value = Utility::parse_positive_int(value_text, value);
+                }
+
+                if (!valid_value)
                 {
                     return usage_error(
                         std::string(Colors::RED) +
                         std::string(argument) +
                         std::string(Colors::RESET) +
-                        " must be a positive integer");
+                        (argument == "-n" ? " must be a non-negative integer"
+                                           : " must be a positive integer"));
                 }
 
                 if (is_port)
@@ -190,11 +207,20 @@ namespace Watch
             std::cout
                 << "Watching port " << Colors::GREEN << o.port
                 << Colors::RESET << ", window " << Colors::GREEN << o.interval_ms
-                << Colors::RESET << " ms, for " << Colors::GREEN << o.windows
-                << Colors::RESET << " windows, gauges every " << Colors::GREEN << o.sub_interval_ms
+                << Colors::RESET << " ms, ";
+            if (o.windows == 0)
+                std::cout << "until " << Colors::RED << "ESC" << Colors::RESET << ", ";
+            else
+                std::cout << "for " << Colors::GREEN << o.windows
+                          << Colors::RESET << " windows, ";
+            std::cout << "gauges every " << Colors::GREEN << o.sub_interval_ms
                 << Colors::GRAY << " ms (press " << Colors::RED << "ESC"
                 << Colors::GRAY << " to stop)\n\n"
                 << Colors::RESET;
+        }
+        else
+        {
+            std::cerr << "Press ESC to stop\n";
         }
 
         bool header_printed = false;
@@ -204,7 +230,7 @@ namespace Watch
         double total_cpu = 0, total_ms = 0;
         int windows = 0, restarts = 0;
 
-        while (!g_stop && windows < o.windows)
+        while (!g_stop && (o.windows == 0 || windows < o.windows))
         {
             if (isEscapePressed())
             {

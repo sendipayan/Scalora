@@ -348,14 +348,16 @@ namespace Hit
                 "  \"body\": %s,\n"
                 "  \"requested\": %d,\n"
                 "  \"warmup_requests\": %d,\n"
-                "  \"measured_requests\": %d,\n"
+                "  \"total_requests\": %llu,\n"
                 "  \"completed\": %llu,\n"
                 "  \"interrupted\": %s,\n"
                 "  \"duration_s\": %.3f,\n"
                 "  \"requests_per_second\": %.2f,\n"
                 "  \"latency_ms\": ",
                 url_json.c_str(), method_json.c_str(), workers, body_json.c_str(),
-                options.requests, options.warmup, options.requests - options.warmup,
+                options.requests, options.warmup,
+                static_cast<unsigned long long>(options.requests) +
+                    static_cast<unsigned long long>(options.warmup),
                 static_cast<unsigned long long>(completed),
                 interrupted ? "true" : "false", seconds,
                 static_cast<double>(completed) / seconds);
@@ -436,8 +438,7 @@ namespace Hit
 
             const int workers = options.concurrency;
             const std::uint64_t warmup_total = static_cast<std::uint64_t>(options.warmup);
-            const std::uint64_t total = static_cast<std::uint64_t>(
-                options.requests - options.warmup);
+            const std::uint64_t total = static_cast<std::uint64_t>(options.requests);
 
             g_stop = false;
             std::signal(SIGINT, on_signal);
@@ -481,7 +482,7 @@ namespace Hit
                     warmup_done.count_down();
                     measurement_go.wait();
 
-                    // All workers share the measured-request counter after warm-up completes.
+                    // All workers share the -n measured-request counter after warm-up.
                     while (!g_stop)
                     {
                         const std::uint64_t index = next_request.fetch_add(1);
@@ -650,7 +651,7 @@ namespace Hit
             char line[256];
             std::snprintf(line, sizeof line, "%llu of %d measured requests in %.2f s  ->  %.1f req/s",
                           static_cast<unsigned long long>(completed),
-                          options.requests - options.warmup, seconds,
+                          options.requests, seconds,
                           static_cast<double>(completed) / seconds);
             std::cout << Colors::GRAY << "Completed    " << Colors::RESET << line << '\n';
 
