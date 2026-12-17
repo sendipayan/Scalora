@@ -21,10 +21,10 @@ namespace Utility{
                Colors::GREEN +  "  -n <no.>          " + Colors::RESET + "No. of Requests (required)\n" +
                Colors::YELLOW + "  -c <no.>          " + Colors::RESET + "No. of concurrent Requests (default: 1)\n" +
                Colors::YELLOW + "  -m <method>       " + Colors::RESET + "Req method (default: GET)\n" +
-               Colors::YELLOW + "  -b <body>         " + Colors::RESET + "Req body (default: none)\n" +
-               Colors::YELLOW + "  --body-file <path> " + Colors::RESET + "Read req body from a file\n" +
+               Colors::YELLOW + "  -b <body>         " + Colors::RESET + "Req body (default: none; cannot use with --body-file)\n" +
+               Colors::YELLOW + "  --body-file <path> " + Colors::RESET + "Read req body from a file (cannot use with -b)\n" +
                Colors::YELLOW + "  -H <header>       " + Colors::RESET + "Extra header \"Name: value\" (repeatable, e.g. Authorization)\n" +
-               Colors::YELLOW + "  --timeout <ms>    " + Colors::RESET + "Per-request timeout in ms (default: 10000)\n" +
+               Colors::YELLOW + "  --timeout <ms>    " + Colors::RESET + "Per-request timeout (minimum: 100 ms; default: 10000)\n" +
                Colors::YELLOW + "  --warmup <count>  " + Colors::RESET + "Warm-up requests excluded from results (max: 50% of -n)\n" +
                Colors::YELLOW + "  --json            " + Colors::RESET + "Print the hit report as a JSON object\n" +
                Colors::CYAN + "  -h, --help        " + Colors::RESET + "Show this help message\n";

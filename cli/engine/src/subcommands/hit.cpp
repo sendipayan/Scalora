@@ -798,6 +798,12 @@ namespace Hit
                     }
                     else
                     {
+                        if (parsed_value < 100)
+                        {
+                            return usage_error(
+                                std::string(Colors::RED) + "--timeout" + Colors::RESET +
+                                " must be at least 100 ms");
+                        }
                         options.timeout_ms = parsed_value;
                     }
                 }
@@ -866,7 +872,6 @@ namespace Hit
                 std::string(Colors::GREEN) + "-n" + Colors::RESET +
                 " is required for " + Colors::GREEN + "hit");
         }
-
         if (options.warmup > options.requests / 2)
         {
             return usage_error(
