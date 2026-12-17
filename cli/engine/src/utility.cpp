@@ -25,6 +25,7 @@ namespace Utility{
                Colors::YELLOW + "  --body-file <path> " + Colors::RESET + "Read req body from a file\n" +
                Colors::YELLOW + "  -H <header>       " + Colors::RESET + "Extra header \"Name: value\" (repeatable, e.g. Authorization)\n" +
                Colors::YELLOW + "  --timeout <ms>    " + Colors::RESET + "Per-request timeout in ms (default: 10000)\n" +
+               Colors::YELLOW + "  --json            " + Colors::RESET + "Print the hit report as a JSON object\n" +
                Colors::CYAN + "  -h, --help        " + Colors::RESET + "Show this help message\n";
     };
 

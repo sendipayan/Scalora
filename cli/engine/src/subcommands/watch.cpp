@@ -40,7 +40,7 @@ static void print_json(const Window &w)
         "\"hwm_kb\":%ld,\"threads\":{\"last\":%ld,\"max\":%ld},"
         "\"fds\":{\"last\":%ld,\"max\":%ld},"
         "\"workers\":%d,\"appeared\":%d,\"vanished\":%d,"
-        "\"restarted\":%s,\"cpu_undercounted\":%s}\n",
+        "\"restarted\":%s,\"cpu_undercounted\":%s}",
         w.start_s, w.len_ms, w.sub_samples, w.cpu_seconds, w.cpu_cores,
         mem_metric_name(w.mem_metric),
         w.mem_kb.last, w.mem_kb.avg, w.mem_kb.max,
@@ -182,6 +182,9 @@ namespace Watch
             return 1;
         }
 
+        if (o.json)
+            std::printf("[");
+
         if (!o.json)
         {
             std::cout
@@ -218,6 +221,8 @@ namespace Watch
             const Window &w = r.w;
             if (o.json)
             {
+                if (windows > 0)
+                    std::printf(",");
                 print_json(w);
             }
             else
@@ -262,6 +267,11 @@ namespace Watch
             if (run_metric != MemMetric::Rss)
                 std::printf(", peak RSS %.1f MB", mb(peak_rss));
             std::printf("%s\n", restarts ? ", target restarted during the run" : "");
+        }
+        if (o.json)
+        {
+            std::printf("]\n");
+            std::fflush(stdout);
         }
         return 0;
     }

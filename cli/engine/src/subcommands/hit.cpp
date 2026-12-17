@@ -62,6 +62,7 @@ namespace Hit
             bool body_from_file = false;        // --body-file was given
             std::string body_file;              // --body-file source path
             std::vector<std::string> headers;   // extra -H headers, canonical "Name: value"
+            bool json = false;
         };
 
         bool parse_http_method(std::string_view input, HttpMethod &method)
@@ -286,6 +287,109 @@ namespace Hit
             return false;
         }
 
+        std::string json_string(std::string_view value)
+        {
+            constexpr char hex[] = "0123456789abcdef";
+            std::string escaped;
+            escaped.reserve(value.size() + 2);
+            escaped.push_back('"');
+            for (unsigned char c : value)
+            {
+                switch (c)
+                {
+                case '"': escaped += "\\\""; break;
+                case '\\': escaped += "\\\\"; break;
+                case '\b': escaped += "\\b"; break;
+                case '\f': escaped += "\\f"; break;
+                case '\n': escaped += "\\n"; break;
+                case '\r': escaped += "\\r"; break;
+                case '\t': escaped += "\\t"; break;
+                default:
+                    if (c < 0x20)
+                    {
+                        escaped += "\\u00";
+                        escaped.push_back(hex[c >> 4]);
+                        escaped.push_back(hex[c & 0x0f]);
+                    }
+                    else
+                    {
+                        escaped.push_back(static_cast<char>(c));
+                    }
+                }
+            }
+            escaped.push_back('"');
+            return escaped;
+        }
+
+        void print_json_report(const HitOptions &options, const std::string &method,
+                               int workers, const std::string &body_label,
+                               bool interrupted, std::uint64_t completed, double seconds,
+                               const LatencyHistogram &latency,
+                               const std::map<int, std::uint64_t> &status,
+                               std::uint64_t failed, std::uint64_t transport_errors,
+                               std::uint64_t non_2xx, const std::string &first_error,
+                               std::uint64_t bytes)
+        {
+            const std::uint64_t attempts = completed + failed;
+            const std::string url_json = json_string(options.url);
+            const std::string method_json = json_string(method);
+            const std::string body_json = json_string(body_label);
+            const std::string first_error_json = first_error.empty()
+                ? "null"
+                : json_string(first_error);
+
+            std::printf(
+                "{\n"
+                "  \"url\": %s,\n"
+                "  \"method\": %s,\n"
+                "  \"concurrency\": %d,\n"
+                "  \"body\": %s,\n"
+                "  \"requested\": %d,\n"
+                "  \"completed\": %llu,\n"
+                "  \"interrupted\": %s,\n"
+                "  \"duration_s\": %.3f,\n"
+                "  \"requests_per_second\": %.2f,\n"
+                "  \"latency_ms\": ",
+                url_json.c_str(), method_json.c_str(), workers, body_json.c_str(),
+                options.requests, static_cast<unsigned long long>(completed),
+                interrupted ? "true" : "false", seconds,
+                static_cast<double>(completed) / seconds);
+
+            if (latency.count() == 0)
+            {
+                std::printf("null,\n");
+            }
+            else
+            {
+                std::printf(
+                    "{\"min\": %.3f, \"mean\": %.3f, \"p50\": %.3f, "
+                    "\"p90\": %.3f, \"p95\": %.3f, \"p99\": %.3f, \"max\": %.3f},\n",
+                    to_ms(latency.min_us()), latency.mean_us() / 1000.0,
+                    to_ms(latency.percentile_us(50)), to_ms(latency.percentile_us(90)),
+                    to_ms(latency.percentile_us(95)), to_ms(latency.percentile_us(99)),
+                    to_ms(latency.max_us()));
+            }
+
+            std::printf("  \"status\": {");
+            bool first_status = true;
+            for (const auto &[code, count] : status)
+            {
+                std::printf("%s\"%d\": %llu", first_status ? "" : ", ", code,
+                            static_cast<unsigned long long>(count));
+                first_status = false;
+            }
+            std::printf("},\n  \"errors\": {\"total\": %llu, \"transport\": %llu, "
+                        "\"non_2xx\": %llu, \"rate_percent\": %.2f, \"first\": %s},\n"
+                        "  \"data\": {\"bytes\": %llu, \"bytes_per_second\": %.2f}\n}\n",
+                        static_cast<unsigned long long>(failed),
+                        static_cast<unsigned long long>(transport_errors),
+                        static_cast<unsigned long long>(non_2xx),
+                        attempts ? 100.0 * static_cast<double>(failed) /
+                                      static_cast<double>(attempts) : 0.0,
+                        first_error_json.c_str(), static_cast<unsigned long long>(bytes),
+                        static_cast<double>(bytes) / seconds);
+        }
+
         int run_hit(const HitOptions &options)
         {
             if (options.method == HttpMethod::Connect)
@@ -398,7 +502,8 @@ namespace Hit
             const auto started = Clock::now();
             go_signal.set_value();
             std::thread progress_thread;
-            if (Colors::enabled())
+            const bool show_progress = Colors::enabled() && !options.json;
+            if (show_progress)
             {
                 progress_thread = std::thread([&]
                 {
@@ -437,7 +542,7 @@ namespace Hit
                 progress_done.store(true, std::memory_order_release);
                 progress_thread.join();
             }
-            if (Colors::enabled())
+            if (show_progress)
             {
                 // Workers are joined, so these are the final counters. Replacing the
                 // last periodic row guarantees the table shows complete values.
@@ -487,6 +592,17 @@ namespace Hit
                 body_label = options.body;
             }
 
+            const std::uint64_t failed = transport_errors + non_2xx;
+            const std::uint64_t attempts = completed + failed;
+
+            if (options.json)
+            {
+                print_json_report(options, method, workers, body_label, interrupted,
+                                  completed, seconds, latency, status, failed,
+                                  transport_errors, non_2xx, first_error, bytes);
+            }
+            else
+            {
             // ---- report ----
             std::cout << '\n'
                       << Colors::CYAN << "Hit report" << Colors::RESET
@@ -530,8 +646,6 @@ namespace Hit
             }
             std::cout << '\n';
 
-            const std::uint64_t failed = transport_errors + non_2xx;
-            const std::uint64_t attempts = completed + failed;
             std::snprintf(line, sizeof line, "%llu failed (%llu transport, %llu non-2xx)  =  %.2f%%",
                           static_cast<unsigned long long>(failed),
                           static_cast<unsigned long long>(transport_errors),
@@ -546,6 +660,7 @@ namespace Hit
 
             std::cout << Colors::GRAY << "Data         " << Colors::RESET << human_bytes(static_cast<double>(bytes))
                       << "  (" << human_bytes(static_cast<double>(bytes) / seconds) << "/s)\n";
+            }
 
             return success == 0 ? 1 : 0;   // exit code 1 when no request succeeded
         }
@@ -582,6 +697,12 @@ namespace Hit
             {
                 Logger::info(Utility::hit_usage_text());
                 return 0;
+            }
+
+            if (argument == "--json")
+            {
+                options.json = true;
+                continue;
             }
 
             if (argument == "-n" || argument == "-c" ||
