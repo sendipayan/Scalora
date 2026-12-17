@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <cctype>
 #include <chrono>
 #include <csignal>
@@ -63,6 +64,7 @@ namespace Hit
             std::string body_file;              // --body-file source path
             std::vector<std::string> headers;   // extra -H headers, canonical "Name: value"
             bool json = false;
+            int warmup = 0;
         };
 
         bool parse_http_method(std::string_view input, HttpMethod &method)
@@ -345,13 +347,16 @@ namespace Hit
                 "  \"concurrency\": %d,\n"
                 "  \"body\": %s,\n"
                 "  \"requested\": %d,\n"
+                "  \"warmup_requests\": %d,\n"
+                "  \"measured_requests\": %d,\n"
                 "  \"completed\": %llu,\n"
                 "  \"interrupted\": %s,\n"
                 "  \"duration_s\": %.3f,\n"
                 "  \"requests_per_second\": %.2f,\n"
                 "  \"latency_ms\": ",
                 url_json.c_str(), method_json.c_str(), workers, body_json.c_str(),
-                options.requests, static_cast<unsigned long long>(completed),
+                options.requests, options.warmup, options.requests - options.warmup,
+                static_cast<unsigned long long>(completed),
                 interrupted ? "true" : "false", seconds,
                 static_cast<double>(completed) / seconds);
 
@@ -430,7 +435,9 @@ namespace Hit
             }
 
             const int workers = options.concurrency;
-            const std::uint64_t total = static_cast<std::uint64_t>(options.requests);
+            const std::uint64_t warmup_total = static_cast<std::uint64_t>(options.warmup);
+            const std::uint64_t total = static_cast<std::uint64_t>(
+                options.requests - options.warmup);
 
             g_stop = false;
             std::signal(SIGINT, on_signal);
@@ -438,6 +445,7 @@ namespace Hit
 
             std::vector<WorkerStats> stats(static_cast<std::size_t>(workers));
             std::atomic<std::uint64_t> next_request{0};
+            std::atomic<std::uint64_t> next_warmup{0};
             std::atomic<std::uint64_t> sent_requests{0};
             std::atomic<std::uint64_t> completed_requests{0};
             std::atomic<std::uint64_t> failed_requests{0};
@@ -445,8 +453,11 @@ namespace Hit
             std::atomic<std::uint64_t> received_bytes{0};
             std::atomic<bool> progress_done{false};
             std::latch ready(workers);
+            std::latch warmup_done(workers);
             std::promise<void> go_signal;
             auto go = go_signal.get_future().share();
+            std::promise<void> measurement_signal;
+            auto measurement_go = measurement_signal.get_future().share();
 
             std::vector<std::thread> threads;
             threads.reserve(static_cast<std::size_t>(workers));
@@ -461,7 +472,16 @@ namespace Hit
                     ready.count_down();
                     go.wait();
 
-                    // All workers pull from one shared counter, so exactly -n requests are sent.
+                    while (!g_stop)
+                    {
+                        const std::uint64_t index = next_warmup.fetch_add(1);
+                        if (index >= warmup_total) break;
+                        client.send(request, head_request); // Warm-up result is excluded.
+                    }
+                    warmup_done.count_down();
+                    measurement_go.wait();
+
+                    // All workers share the measured-request counter after warm-up completes.
                     while (!g_stop)
                     {
                         const std::uint64_t index = next_request.fetch_add(1);
@@ -499,8 +519,20 @@ namespace Hit
             }
 
             ready.wait();
-            const auto started = Clock::now();
+            if (options.warmup > 0)
+            {
+                std::ostream &status_output = options.json ? std::cerr : std::cout;
+                status_output << "Firing up warmup requests\n" << std::flush;
+            }
             go_signal.set_value();
+            warmup_done.wait();
+            if (options.warmup > 0)
+            {
+                std::ostream &status_output = options.json ? std::cerr : std::cout;
+                status_output << "Warmup requests complete\n" << std::flush;
+            }
+            const auto started = Clock::now();
+            measurement_signal.set_value();
             std::thread progress_thread;
             const bool show_progress = Colors::enabled() && !options.json;
             if (show_progress)
@@ -612,10 +644,13 @@ namespace Hit
                       << Colors::GRAY << "   Concurrency " << Colors::RESET << workers
                       << Colors::GRAY << "   Body " << Colors::RESET
                       << body_label << '\n';
+            std::cout << Colors::GRAY << "Warm-up      " << Colors::RESET << options.warmup
+                      << " requests excluded from the report\n";
 
             char line[256];
-            std::snprintf(line, sizeof line, "%llu of %d requests in %.2f s  ->  %.1f req/s",
-                          static_cast<unsigned long long>(completed), options.requests, seconds,
+            std::snprintf(line, sizeof line, "%llu of %d measured requests in %.2f s  ->  %.1f req/s",
+                          static_cast<unsigned long long>(completed),
+                          options.requests - options.warmup, seconds,
                           static_cast<double>(completed) / seconds);
             std::cout << Colors::GRAY << "Completed    " << Colors::RESET << line << '\n';
 
@@ -702,6 +737,30 @@ namespace Hit
             if (argument == "--json")
             {
                 options.json = true;
+                continue;
+            }
+
+            if (argument == "--warmup")
+            {
+                if (i + 1 >= argc)
+                {
+                    return usage_error("missing value for " +
+                                       std::string(Colors::RED) + "--warmup");
+                }
+
+                const std::string_view value{argv[++i]};
+                int warmup = 0;
+                const auto parsed = std::from_chars(
+                    value.data(), value.data() + value.size(), warmup);
+                if (value.empty() || parsed.ec != std::errc{} ||
+                    parsed.ptr != value.data() + value.size() || warmup < 0)
+                {
+                    return usage_error(
+                        std::string(Colors::RED) + "--warmup" + Colors::RESET +
+                        " must be a non-negative integer");
+                }
+
+                options.warmup = warmup;
                 continue;
             }
 
@@ -806,6 +865,14 @@ namespace Hit
             return usage_error(
                 std::string(Colors::GREEN) + "-n" + Colors::RESET +
                 " is required for " + Colors::GREEN + "hit");
+        }
+
+        if (options.warmup > options.requests / 2)
+        {
+            return usage_error(
+                std::string(Colors::GREEN) + "--warmup" + Colors::RESET +
+                " cannot be greater than half of " +
+                std::string(Colors::GREEN) + "-n");
         }
 
         if (options.concurrency > options.requests)
