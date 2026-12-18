@@ -8,6 +8,8 @@
 
 namespace Analyze
 {
+    inline constexpr double kSaturationThroughputFraction = 0.25;
+
     enum class Verdict { Ok, Errors, SloExceeded, Saturated, TargetGone };
 
     inline const char *name(Verdict verdict)
@@ -57,7 +59,8 @@ namespace Analyze
             ? baseline.rps / baseline.users : 0.0;
         const double current_per_user = step.users > 0
             ? step.rps / step.users : 0.0;
-        if (baseline_per_user > 0.0 && current_per_user < baseline_per_user * 0.8)
+        if (baseline_per_user > 0.0 &&
+            current_per_user <= baseline_per_user * kSaturationThroughputFraction)
             return Verdict::Saturated;
         return Verdict::Ok;
     }

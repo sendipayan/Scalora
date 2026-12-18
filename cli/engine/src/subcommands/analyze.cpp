@@ -287,8 +287,23 @@ namespace Analyze
 
         void print_table_header(std::ostream &out)
         {
-            out << "\nUsers  Req/s  Errors%  p95 ms  CPU cores  Gen cores  RSS MB  Verdict        Overtime\n"
-                << "-----  -----  -------  ------  ---------  ---------  ------  ------------  --------\n";
+            out << "\nUsers  Req/s  Errors%  p95 ms  CPU cores  Gen cores  RSS MB  Verdict        Overtime  Failure reason\n"
+                << "-----  -----  -------  ------  ---------  ---------  ------  ------------  --------  ------------------------\n";
+        }
+
+        const char *failure_reason(const Step &step)
+        {
+            if (step.ok == 0 && step.errors == 0)
+                return "no completed requests";
+            switch (step.verdict)
+            {
+            case Verdict::Errors: return "error rate exceeds --max-errors";
+            case Verdict::SloExceeded: return "p95 exceeds SLO";
+            case Verdict::Saturated: return "per-user throughput <=25% baseline";
+            case Verdict::TargetGone: return "server stopped listening";
+            case Verdict::Ok: return "";
+            }
+            return "unknown";
         }
 
         void print_step(std::ostream &out, const Step &step, bool overtime,
@@ -307,7 +322,7 @@ namespace Analyze
                     << overtime_seconds << "s" << Colors::RESET;
             else
                 out << '-';
-            out << '\n';
+            out << "  " << failure_reason(step) << '\n';
             out.flush();
         }
 
@@ -660,7 +675,7 @@ namespace Analyze
                     step.ok = ok;
                     step.errors = bad;
                     const std::uint64_t attempts = ok + bad;
-                    step.error_pct = attempts == 0 ? 0.0 : 100.0 * static_cast<double>(bad) /
+                    step.error_pct = attempts == 0 ? 100.0 : 100.0 * static_cast<double>(bad) /
                                                                static_cast<double>(attempts);
                     step.rps = static_cast<double>(ok) / step.seconds;
                     if (latency.count() > 0)
