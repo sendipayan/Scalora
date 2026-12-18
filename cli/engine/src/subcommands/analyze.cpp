@@ -276,8 +276,11 @@ namespace Analyze
 
         void print_table_header(std::ostream &out)
         {
-            out << "\nUsers  Req/s  Errors%  p95 ms  CPU cores  Gen cores  RSS MB  Verdict        Failure reason\n"
-                << "-----  -----  -------  ------  ---------  ---------  ------  ------------  ------------------------\n";
+            out << '\n' << Colors::BOLD_PURPLE
+                << "Users  Req/s  Errors%  p95 ms  CPU cores  Gen cores  RSS MB  Verdict        Failure reason\n"
+                << Colors::GRAY
+                << "-----  -----  -------  ------  ---------  ---------  ------  ------------  ------------------------\n"
+                << Colors::RESET;
         }
 
         const char *failure_reason(const Step &step)
@@ -297,15 +300,21 @@ namespace Analyze
 
         void print_step(std::ostream &out, const Step &step)
         {
+            const char *error_color = step.verdict == Verdict::Errors ? Colors::RED
+                                    : step.error_pct > 0.0 ? Colors::YELLOW
+                                    : Colors::GREEN;
+            const char *verdict_color = step.verdict == Verdict::Ok ? Colors::GREEN : Colors::RED;
             out << std::right << std::setw(5) << step.users << "  "
                 << std::setw(5) << std::fixed << std::setprecision(1) << step.rps << "  "
-                << std::setw(7) << std::setprecision(2) << step.error_pct << "  "
+                << error_color << std::setw(7) << std::setprecision(2) << step.error_pct << Colors::RESET << "  "
                 << std::setw(6) << std::setprecision(1) << step.p95_ms << "  "
                 << std::setw(9) << std::setprecision(2) << step.server_cores << "  "
                 << std::setw(9) << std::setprecision(2) << step.generator_cores << "  "
                 << std::setw(6) << std::setprecision(1) << (step.rss_kb / 1024.0) << "  "
-                << std::setw(12) << name(step.verdict) << "  "
-                << failure_reason(step) << '\n';
+                << verdict_color << std::setw(12) << name(step.verdict) << Colors::RESET << "  ";
+            if (step.verdict != Verdict::Ok)
+                out << Colors::RED;
+            out << failure_reason(step) << Colors::RESET << '\n';
             out.flush();
         }
 
@@ -318,14 +327,61 @@ namespace Analyze
             return out.str();
         }
 
+        struct CpuModel
+        {
+            Line line;
+            bool median_fallback = false;
+        };
+
+        CpuModel fit_cpu_model(const std::vector<double> &rates,
+                               const std::vector<double> &server_cores,
+                               const std::vector<Step> &steps, std::size_t good,
+                               double idle_cores)
+        {
+            CpuModel model;
+            if (good < 2)
+                return model;
+
+            model.line = fit_line(rates, server_cores);
+            if (model.line.valid && model.line.c1 > 0.0)
+                return model;
+
+            std::vector<double> measured_costs;
+            measured_costs.reserve(good);
+            for (std::size_t i = 0; i < good; ++i)
+            {
+                const Step &step = steps[i];
+                const double active_cores = step.server_cores - idle_cores;
+                if (step.rps <= 0.0 || active_cores <= 0.0)
+                    continue;
+                const double cost = active_cores / step.rps;
+                if (std::isfinite(cost) && cost > 0.0)
+                    measured_costs.push_back(cost);
+            }
+            if (measured_costs.size() < 2)
+                return model;
+
+            std::sort(measured_costs.begin(), measured_costs.end());
+            const std::size_t middle = measured_costs.size() / 2;
+            const double median_cost = measured_costs.size() % 2 == 0
+                ? (measured_costs[middle - 1] + measured_costs[middle]) / 2.0
+                : measured_costs[middle];
+            model.line = {idle_cores, median_cost, 0.0, true};
+            model.median_fallback = true;
+            return model;
+        }
+
         std::string json_report(const Options &options, double idle_cores,
                                 const std::vector<Step> &steps, std::size_t good,
                                 Verdict stopped_by, bool interrupted, double generator_peak,
-                                const Line &cpu_fit, const Line &memory_fit,
+                                const Line &cpu_fit, bool cpu_fit_fallback,
+                                const Line &memory_fit,
                                 const Step *best)
         {
             std::ostringstream out;
             out << std::setprecision(8);
+            const bool cpu_projection_available = good >= 2 && cpu_fit.valid &&
+                                                  cpu_fit.c1 > 0.0 && best != nullptr;
             out << "{\"v\":1,\"url\":" << Request::json_string(options.url)
                 << ",\"port\":" << options.port
                 << ",\"think_ms\":" << options.think_ms
@@ -358,15 +414,23 @@ namespace Analyze
             const char *stop_name = interrupted ? "interrupted"
                                   : stopped_by == Verdict::Ok ? "max_users"
                                   : name(stopped_by);
-            out << Request::json_string(stop_name) << ",\"cpu_ms_per_request\":";
-            if (good >= 3 && cpu_fit.valid && cpu_fit.c1 > 0.0)
+            out << Request::json_string(stop_name) << ",\"cpu_projection_method\":"
+                << Request::json_string(!cpu_projection_available ? "unavailable"
+                    : cpu_fit_fallback ? "median_per_request" : "linear_fit")
+                << ",\"cpu_ms_per_request\":";
+            if (cpu_projection_available)
                 out << optional_number(cpu_fit, cpu_fit.c1 * 1000.0);
             else
                 out << "null";
             out << ",\"cpu_idle_fit\":" << optional_number(cpu_fit, cpu_fit.c0)
-                << ",\"cpu_r2\":" << optional_number(cpu_fit, cpu_fit.r2)
+                << ",\"cpu_r2\":";
+            if (cpu_projection_available && !cpu_fit_fallback)
+                out << optional_number(cpu_fit, cpu_fit.r2);
+            else
+                out << "null";
+            out
                 << ",\"projection\":";
-            if (good >= 3 && cpu_fit.valid && cpu_fit.c1 > 0.0 && best != nullptr)
+            if (cpu_projection_available)
             {
                 const double projected_rps = rps_at_cpu(cpu_fit, options.cores, 0.7);
                 const double projected_users = users_for(projected_rps,
@@ -382,7 +446,7 @@ namespace Analyze
                 out << "null";
             }
             out << ",\"memory\":";
-            if (good >= 3 && memory_fit.valid)
+            if (good >= 2 && memory_fit.valid)
                 out << "{\"base_mb\":" << memory_fit.c0
                     << ",\"per_user_mb\":" << memory_fit.c1 << '}';
             else
@@ -394,52 +458,69 @@ namespace Analyze
         void print_summary(std::ostream &out, const Options &options, double idle_cores,
                            std::size_t good,
                            Verdict stopped_by, bool interrupted, double generator_peak,
-                           const Line &cpu_fit, const Line &memory_fit, const Step *best)
+                           const Line &cpu_fit, bool cpu_fit_fallback,
+                           const Line &memory_fit, const Step *best)
         {
+            out << '\n' << Colors::GRAY << "Safe load        " << Colors::RESET;
             if (best)
-                out << "\nSafe load        " << best->users << " users (" << std::fixed
+                out << Colors::GREEN << best->users << " users (" << std::fixed
                     << std::setprecision(0) << best->rps << " req/s, p95 " << best->p95_ms
-                    << " ms) measured\n";
+                    << " ms) measured" << Colors::RESET << '\n';
             else
-                out << "\nSafe load        no clean step measured\n";
+                out << Colors::RED << "no clean step measured" << Colors::RESET << '\n';
 
-            out << "Stopped by       ";
+            out << Colors::GRAY << "Stopped by       " << Colors::RESET;
             if (interrupted)
-                out << "you (ESC or Ctrl+C)\n";
+                out << Colors::YELLOW << "you (ESC or Ctrl+C)" << Colors::RESET << '\n';
             else if (stopped_by == Verdict::Ok)
-                out << "reached --max-users\n";
+                out << Colors::GREEN << "reached --max-users" << Colors::RESET << '\n';
             else if (stopped_by == Verdict::TargetGone)
-                out << "server stopped listening\n";
+                out << Colors::RED << "server stopped listening" << Colors::RESET << '\n';
             else
-                out << name(stopped_by) << '\n';
+                out << Colors::RED << name(stopped_by) << Colors::RESET << '\n';
 
-            if (good >= 3 && cpu_fit.valid && cpu_fit.c1 > 0.0 && best)
+            if (good >= 2 && cpu_fit.valid && cpu_fit.c1 > 0.0 && best)
             {
                 const double projected_rps = rps_at_cpu(cpu_fit, options.cores, 0.7);
                 const double projected_users = users_for(projected_rps,
                     best->mean_ms / 1000.0, options.think_ms / 1000.0);
-                out << "CPU cost         " << std::fixed << std::setprecision(2)
-                    << cpu_fit.c1 * 1000.0 << " ms per request (idle " << idle_cores
-                    << " measured, " << cpu_fit.c0 << " fitted, R^2 " << cpu_fit.r2 << ")\n";
-                out << "CPU projection   " << options.cores << " cores at 70% -> "
+                out << Colors::GRAY << (cpu_fit_fallback ? "CPU cost (median) " : "CPU cost          ")
+                    << Colors::RESET << std::fixed << std::setprecision(2)
+                    << cpu_fit.c1 * 1000.0 << " ms per request";
+                if (cpu_fit_fallback)
+                    out << " (median of measured clean steps; idle " << idle_cores << " measured)\n";
+                else
+                    out << " (idle " << idle_cores << " measured, " << cpu_fit.c0
+                        << " fitted, R^2 " << cpu_fit.r2 << ")\n";
+                out << Colors::GRAY << "CPU projection   " << Colors::RESET << options.cores << " cores at 70% -> "
                     << std::setprecision(0) << projected_rps << " req/s -> ~"
                     << projected_users << " users   extrapolated "
                     << (best->rps > 0.0 ? projected_rps / best->rps : 0.0)
-                    << "x beyond tested\n";
-                if (memory_fit.valid)
-                    out << "Memory (RSS)     " << std::setprecision(0) << memory_fit.c0
-                        << " MB base + " << std::setprecision(2) << memory_fit.c1
-                        << " MB per user\n";
+                    << "x beyond tested";
+                if (cpu_fit_fallback)
+                    out << " (median CPU/request estimate)";
+                out << '\n';
             }
+            else if (good < 2)
+                out << Colors::YELLOW << "CPU projection   needs at least 2 clean steps"
+                    << Colors::RESET << '\n';
             else
-            {
-                out << "Projection       needs at least 3 clean steps; lower --start/--step\n";
-            }
+                out << Colors::YELLOW << "CPU projection   unavailable: no positive CPU/request estimate"
+                    << Colors::RESET << '\n';
+
+            if (good >= 2 && memory_fit.valid)
+                out << Colors::GRAY << "Memory (RSS)     " << Colors::RESET << std::setprecision(0) << memory_fit.c0
+                    << " MB base + " << std::setprecision(2) << memory_fit.c1 << " MB per user\n";
+            else if (good >= 2)
+                out << Colors::GRAY << "Memory (RSS)     " << Colors::RESET
+                    << Colors::YELLOW << "unavailable: no valid fit" << Colors::RESET << '\n';
             if (options.think_ms == 0)
-                out << "Note             no --think-time: \"users\" are back-to-back clients; real users pause, so expect more\n";
+                out << Colors::GRAY << "Note             no --think-time: \"users\" are back-to-back clients; real users pause, so expect more"
+                    << Colors::RESET << '\n';
             if (generator_peak > 0.25 * options.cores)
-                std::cerr << "Warning: Scalora itself used " << std::fixed << std::setprecision(2)
-                          << generator_peak << " cores; results partly measure the load generator\n";
+                std::cerr << Colors::YELLOW << "Warning: Scalora itself used " << std::fixed << std::setprecision(2)
+                          << generator_peak << " cores; results partly measure the load generator"
+                          << Colors::RESET << '\n';
         }
 
         int run(const Options &options)
@@ -465,7 +546,8 @@ namespace Analyze
                 return fail(error);
 
             std::ostream &display = options.json ? std::cerr : std::cout;
-            display << "Measuring idle baseline for 4 s...\n";
+            display << Colors::CYAN << "Measuring idle baseline for 4 s..."
+                    << Colors::RESET << '\n';
             const auto idle_from = Clock::now();
             const auto idle_to = idle_from + std::chrono::seconds(4);
             while (Clock::now() < idle_to && !g_stop.load(std::memory_order_relaxed))
@@ -492,8 +574,9 @@ namespace Analyze
             const bool head_request = options.request.method == Request::HttpMethod::Head;
             if (options.warmup_requests > 0)
             {
-                display << "Sending " << options.warmup_requests
-                        << " warm-up request(s); excluding them from measurements.\n";
+                display << Colors::CYAN << "Sending " << options.warmup_requests
+                        << " warm-up request(s); excluding them from measurements."
+                        << Colors::RESET << '\n';
                 HttpClient warmup_client(url.host, url.port, options.request.timeout_ms);
                 for (int request_index = 0; request_index < options.warmup_requests; ++request_index)
                 {
@@ -514,7 +597,8 @@ namespace Analyze
                         return fail("stopped before any analysis step completed");
                     }
                 }
-                display << "Warm-up requests complete (discarded).\n";
+                display << Colors::CYAN << "Warm-up request phase complete (results discarded)."
+                        << Colors::RESET << '\n';
             }
 
             Load::Config config;
@@ -697,8 +781,9 @@ namespace Analyze
                 user_counts.push_back(steps[i].users);
                 rss_mb.push_back(steps[i].rss_kb / 1024.0);
             }
-            const Line cpu_fit = good >= 3 ? fit_line(rates, server_cpu) : Line{};
-            const Line memory_fit = good >= 3 ? fit_line(user_counts, rss_mb) : Line{};
+            const CpuModel cpu_model = fit_cpu_model(rates, server_cpu, steps, good, idle_cores);
+            const Line cpu_fit = cpu_model.line;
+            const Line memory_fit = good >= 2 ? fit_line(user_counts, rss_mb) : Line{};
             const Step *best = good > 0 ? &steps[good - 1] : nullptr;
             double generator_peak = 0.0;
             for (const Step &step : steps)
@@ -707,17 +792,19 @@ namespace Analyze
             if (!options.json)
                 print_summary(std::cout, options, idle_cores, good, stopped_by,
                               g_stop.load(std::memory_order_relaxed), generator_peak,
-                              cpu_fit, memory_fit, best);
+                              cpu_fit, cpu_model.median_fallback, memory_fit, best);
             else if (generator_peak > 0.25 * options.cores)
-                std::cerr << "Warning: Scalora itself used " << std::fixed << std::setprecision(2)
-                          << generator_peak << " cores; results partly measure the load generator\n";
+                std::cerr << Colors::YELLOW << "Warning: Scalora itself used " << std::fixed << std::setprecision(2)
+                          << generator_peak << " cores; results partly measure the load generator"
+                          << Colors::RESET << '\n';
 
             if (options.think_ms == 0 && options.json)
-                std::cerr << "Note: no --think-time: \"users\" are back-to-back clients; real users pause, so expect more\n";
+                std::cerr << Colors::GRAY << "Note: no --think-time: \"users\" are back-to-back clients; real users pause, so expect more"
+                          << Colors::RESET << '\n';
 
             const std::string report = json_report(options, idle_cores, steps, good,
                 stopped_by, g_stop.load(std::memory_order_relaxed), generator_peak,
-                cpu_fit, memory_fit, best);
+                cpu_fit, cpu_model.median_fallback, memory_fit, best);
             if (!options.out_file.empty())
             {
                 std::ofstream file(options.out_file, std::ios::binary);
