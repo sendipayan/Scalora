@@ -54,10 +54,9 @@ namespace Utility{
                Colors::YELLOW + "  --step <no.>         " + Colors::RESET + "Users added per step (default: 5)\n" +
                Colors::YELLOW + "  --step-time <s>      " + Colors::RESET + "Minimum step time; waits for in-flight requests (default: 20)\n" +
                Colors::YELLOW + "  --settle <s>         " + Colors::RESET + "Seconds at each step start excluded from results (default: 5)\n" +
-               Colors::YELLOW + "  --warmup <n>         " + Colors::RESET + "Ramp steps to discard before measuring (default: 0)\n" +
+               Colors::YELLOW + "  --warmup <n>         " + Colors::RESET + "Serial requests to send before measuring (default: 0; excluded)\n" +
                Colors::YELLOW + "  --think-time <ms>    " + Colors::RESET + "Mean pause between one user's requests (default: 0)\n" +
-               Colors::YELLOW + "  --slo <ms>           " + Colors::RESET + "Target p95 latency (default: 5x first step p95, min 50 ms)\n" +
-               Colors::YELLOW + "  --max-errors <pct>   " + Colors::RESET + "Stop above this error rate (default: 1)\n" +
+               Colors::YELLOW + "  --max-errors <pct>   " + Colors::RESET + "Stop above this error rate (default: 75%; range: 0-100%)\n" +
                Colors::YELLOW + "  --cores <no.>        " + Colors::RESET + "Deployment machine cores (default: this machine)\n" +
                Colors::YELLOW + "  -m, -b, --body-file, -H, --timeout " + Colors::RESET + "Same request options as hit\n" +
                Colors::YELLOW + "  --json               " + Colors::RESET + "Print the final report as JSON\n" +

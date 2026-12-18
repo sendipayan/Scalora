@@ -8,9 +8,7 @@
 
 namespace Analyze
 {
-    inline constexpr double kSaturationThroughputFraction = 0.25;
-
-    enum class Verdict { Ok, Errors, SloExceeded, Saturated, TargetGone };
+    enum class Verdict { Ok, Errors, TargetGone };
 
     inline const char *name(Verdict verdict)
     {
@@ -18,8 +16,6 @@ namespace Analyze
         {
         case Verdict::Ok: return "ok";
         case Verdict::Errors: return "errors";
-        case Verdict::SloExceeded: return "slo_exceeded";
-        case Verdict::Saturated: return "saturated";
         case Verdict::TargetGone: return "target_gone";
         }
         return "unknown";
@@ -45,23 +41,13 @@ namespace Analyze
 
     struct Limits
     {
-        double slo_p95_ms = 0.0;
-        double max_error_pct = 1.0;
+        double max_error_pct = 75.0;
     };
 
-    inline Verdict judge(const Step &step, const Step &baseline, const Limits &limits)
+    inline Verdict judge(const Step &step, const Limits &limits, bool check_error_rate = true)
     {
-        if (step.error_pct > limits.max_error_pct)
+        if (check_error_rate && step.error_pct > limits.max_error_pct)
             return Verdict::Errors;
-        if (step.p95_ms > limits.slo_p95_ms)
-            return Verdict::SloExceeded;
-        const double baseline_per_user = baseline.users > 0
-            ? baseline.rps / baseline.users : 0.0;
-        const double current_per_user = step.users > 0
-            ? step.rps / step.users : 0.0;
-        if (baseline_per_user > 0.0 &&
-            current_per_user <= baseline_per_user * kSaturationThroughputFraction)
-            return Verdict::Saturated;
         return Verdict::Ok;
     }
 

@@ -155,7 +155,8 @@ namespace Load
                 if (!begin_request(token))
                     break;
                 const auto started = Clock::now();
-                const HttpResult result = client.send(config_.request, config_.head);
+                const HttpResult result = client.send_with_timeout(
+                    config_.request, config_.head, config_.timeout_ms);
                 const auto ended = Clock::now();
                 const auto latency = std::chrono::duration_cast<std::chrono::microseconds>(ended - started);
                 publish(result.ok ? result.status : 0,

@@ -46,14 +46,12 @@ namespace Analyze
             int step_users = 5;
             int step_seconds = 20;
             int settle_seconds = 5;
-            int warmup_steps = 0;
+            int warmup_requests = 0;
             int think_ms = 0;
-            double slo_ms = 0.0;
-            double max_error_pct = 1.0;
+            double max_error_pct = 75.0;
             int cores = 0;
             bool has_port = false;
             bool has_max_users = false;
-            bool has_slo = false;
             bool json = false;
         };
 
@@ -213,7 +211,7 @@ namespace Analyze
                 {
                     if (!read_int_value(argc, argv, i, argument, true, int_value, error))
                         return usage_error(error);
-                    options.warmup_steps = int_value;
+                    options.warmup_requests = int_value;
                 }
                 else if (argument == "--think-time")
                 {
@@ -221,17 +219,13 @@ namespace Analyze
                         return usage_error(error);
                     options.think_ms = int_value;
                 }
-                else if (argument == "--slo")
-                {
-                    if (!read_double_value(argc, argv, i, argument, double_value, error))
-                        return usage_error(error);
-                    options.slo_ms = double_value;
-                    options.has_slo = true;
-                }
                 else if (argument == "--max-errors")
                 {
                     if (!read_double_value(argc, argv, i, argument, double_value, error))
                         return usage_error(error);
+                    if (double_value > 100.0)
+                        return usage_error(std::string(Colors::GREEN) + "--max-errors" + Colors::RESET +
+                                           " must be between 0 and 100 percent");
                     options.max_error_pct = double_value;
                 }
                 else if (argument == "--cores")
@@ -263,11 +257,6 @@ namespace Analyze
             if (options.settle_seconds >= options.step_seconds)
                 return usage_error(std::string(Colors::GREEN) + "--settle" + Colors::RESET +
                                    " must be less than --step-time");
-            const int available_steps = 1 + (options.max_users - options.start_users) / options.step_users;
-            if (options.warmup_steps >= available_steps)
-                return usage_error(std::string(Colors::GREEN) + "--warmup" + Colors::RESET +
-                                   " must leave at least one ramp step to measure");
-
             if (options.cores == 0)
             {
                 options.cores = static_cast<int>(std::thread::hardware_concurrency());
@@ -287,27 +276,26 @@ namespace Analyze
 
         void print_table_header(std::ostream &out)
         {
-            out << "\nUsers  Req/s  Errors%  p95 ms  CPU cores  Gen cores  RSS MB  Verdict        Overtime  Failure reason\n"
-                << "-----  -----  -------  ------  ---------  ---------  ------  ------------  --------  ------------------------\n";
+            out << "\nUsers  Req/s  Errors%  p95 ms  CPU cores  Gen cores  RSS MB  Verdict        Failure reason\n"
+                << "-----  -----  -------  ------  ---------  ---------  ------  ------------  ------------------------\n";
         }
 
         const char *failure_reason(const Step &step)
         {
+            if (step.verdict == Verdict::Ok)
+                return "";
             if (step.ok == 0 && step.errors == 0)
                 return "no completed requests";
             switch (step.verdict)
             {
             case Verdict::Errors: return "error rate exceeds --max-errors";
-            case Verdict::SloExceeded: return "p95 exceeds SLO";
-            case Verdict::Saturated: return "per-user throughput <=25% baseline";
             case Verdict::TargetGone: return "server stopped listening";
             case Verdict::Ok: return "";
             }
             return "unknown";
         }
 
-        void print_step(std::ostream &out, const Step &step, bool overtime,
-                        double overtime_seconds)
+        void print_step(std::ostream &out, const Step &step)
         {
             out << std::right << std::setw(5) << step.users << "  "
                 << std::setw(5) << std::fixed << std::setprecision(1) << step.rps << "  "
@@ -316,13 +304,8 @@ namespace Analyze
                 << std::setw(9) << std::setprecision(2) << step.server_cores << "  "
                 << std::setw(9) << std::setprecision(2) << step.generator_cores << "  "
                 << std::setw(6) << std::setprecision(1) << (step.rss_kb / 1024.0) << "  "
-                << std::setw(12) << name(step.verdict) << "  ";
-            if (overtime)
-                out << Colors::YELLOW << '+' << std::fixed << std::setprecision(1)
-                    << overtime_seconds << "s" << Colors::RESET;
-            else
-                out << '-';
-            out << "  " << failure_reason(step) << '\n';
+                << std::setw(12) << name(step.verdict) << "  "
+                << failure_reason(step) << '\n';
             out.flush();
         }
 
@@ -336,7 +319,6 @@ namespace Analyze
         }
 
         std::string json_report(const Options &options, double idle_cores,
-                                double actual_slo_ms,
                                 const std::vector<Step> &steps, std::size_t good,
                                 Verdict stopped_by, bool interrupted, double generator_peak,
                                 const Line &cpu_fit, const Line &memory_fit,
@@ -347,7 +329,6 @@ namespace Analyze
             out << "{\"v\":1,\"url\":" << Request::json_string(options.url)
                 << ",\"port\":" << options.port
                 << ",\"think_ms\":" << options.think_ms
-                << ",\"slo_p95_ms\":" << actual_slo_ms
                 << ",\"cores\":" << options.cores
                 << ",\"idle_cores\":" << idle_cores
                 << ",\"steps\":[";
@@ -507,10 +488,39 @@ namespace Analyze
                 return fail("stopped before any analysis step completed");
             }
 
+            const std::string wire_request = build_wire_request(options.request, url);
+            const bool head_request = options.request.method == Request::HttpMethod::Head;
+            if (options.warmup_requests > 0)
+            {
+                display << "Sending " << options.warmup_requests
+                        << " warm-up request(s); excluding them from measurements.\n";
+                HttpClient warmup_client(url.host, url.port, options.request.timeout_ms);
+                for (int request_index = 0; request_index < options.warmup_requests; ++request_index)
+                {
+                    const HttpResult warmup_result = warmup_client.send_with_timeout(
+                        wire_request, head_request, options.request.timeout_ms);
+                    (void)warmup_result;
+
+                    if (isEscapePressed())
+                        g_stop.store(true, std::memory_order_relaxed);
+                    if (track.target_gone())
+                    {
+                        track.stop();
+                        return fail("server stopped listening during warm-up requests");
+                    }
+                    if (g_stop.load(std::memory_order_relaxed))
+                    {
+                        track.stop();
+                        return fail("stopped before any analysis step completed");
+                    }
+                }
+                display << "Warm-up requests complete (discarded).\n";
+            }
+
             Load::Config config;
             config.url = url;
-            config.request = build_wire_request(options.request, url);
-            config.head = options.request.method == Request::HttpMethod::Head;
+            config.request = wire_request;
+            config.head = head_request;
             config.timeout_ms = options.request.timeout_ms;
             config.think_ms = options.think_ms;
             Load::Generator generator(std::move(config));
@@ -521,31 +531,20 @@ namespace Analyze
             };
 
             Limits limits;
-            limits.slo_p95_ms = options.slo_ms;
             limits.max_error_pct = options.max_error_pct;
             std::vector<Step> steps;
             std::vector<Load::Sample> carry;
             std::size_t good = 0;
             Verdict stopped_by = Verdict::Ok;
-            int completed_steps = 0;
-            bool table_header_printed = false;
-            if (options.warmup_steps > 0)
-                display << "Discarding the first " << options.warmup_steps << " warm-up step(s).\n";
+            print_table_header(display);
 
             for (int users = options.start_users;
                  users <= options.max_users && !g_stop.load(std::memory_order_relaxed);)
             {
-                const bool warmup_step = completed_steps < options.warmup_steps;
-                if (!warmup_step && !table_header_printed)
-                {
-                    print_table_header(display);
-                    table_header_printed = true;
-                }
                 generator.set_users(users);
                 const auto step_start = Clock::now();
                 const auto measure_start = step_start + std::chrono::seconds(options.settle_seconds);
-                const auto configured_step_end = step_start + std::chrono::seconds(options.step_seconds);
-                auto step_end = configured_step_end;
+                auto step_end = step_start + std::chrono::seconds(options.step_seconds);
                 generator.resume();
 
                 LatencyHistogram latency;
@@ -617,11 +616,6 @@ namespace Analyze
                     stopped_by = Verdict::TargetGone;
                 std::size_t pending = generator.in_flight();
                 generator.drain(carry);
-                const bool overtime = pending > 0 ||
-                    std::any_of(carry.begin(), carry.end(), [&](const Load::Sample &sample)
-                    {
-                        return sample.end > configured_step_end;
-                    });
                 while (pending > 0 && !g_stop.load(std::memory_order_relaxed) &&
                        stopped_by != Verdict::TargetGone)
                 {
@@ -640,9 +634,6 @@ namespace Analyze
                     break; // do not report a step interrupted while requests were draining
 
                 step_end = Clock::now();
-                const double overtime_seconds = overtime
-                    ? std::max(0.0, std::chrono::duration<double>(step_end - configured_step_end).count())
-                    : 0.0;
                 absorb();
                 generator_ticks_end = self_ticks();
                 generator_time_end = Clock::now();
@@ -652,22 +643,6 @@ namespace Analyze
                     generator_time_start = generator_time_end;
                 }
 
-                if (warmup_step)
-                {
-                    if (overtime)
-                    {
-                        display << Colors::YELLOW << "Warm-up step " << (completed_steps + 1) << "/"
-                                << options.warmup_steps << " complete (discarded; overtime +"
-                                << std::fixed << std::setprecision(1) << overtime_seconds << "s)."
-                                << Colors::RESET << '\n';
-                    }
-                    else
-                    {
-                        display << "Warm-up step " << (completed_steps + 1) << "/"
-                                << options.warmup_steps << " complete (discarded).\n";
-                    }
-                }
-                else
                 {
                     Step step;
                     step.users = users;
@@ -695,13 +670,9 @@ namespace Analyze
                         step.generator_cores = static_cast<double>(generator_ticks_end - generator_ticks_start) /
                                                 ticks_per_second / generator_seconds;
 
-                    if (steps.empty() && !options.has_slo)
-                        limits.slo_p95_ms = std::max(50.0, 5.0 * step.p95_ms);
-                    else if (options.has_slo)
-                        limits.slo_p95_ms = options.slo_ms;
-                    step.verdict = judge(step, steps.empty() ? step : steps.front(), limits);
+                    step.verdict = judge(step, limits, !steps.empty());
                     steps.push_back(step);
-                    print_step(display, steps.back(), overtime, overtime_seconds);
+                    print_step(display, steps.back());
                     if (step.verdict != Verdict::Ok)
                     {
                         stopped_by = step.verdict;
@@ -709,7 +680,6 @@ namespace Analyze
                     }
                     ++good;
                 }
-                ++completed_steps;
 
                 if (options.step_users > options.max_users - users)
                     break;
@@ -745,7 +715,7 @@ namespace Analyze
             if (options.think_ms == 0 && options.json)
                 std::cerr << "Note: no --think-time: \"users\" are back-to-back clients; real users pause, so expect more\n";
 
-            const std::string report = json_report(options, idle_cores, limits.slo_p95_ms, steps, good,
+            const std::string report = json_report(options, idle_cores, steps, good,
                 stopped_by, g_stop.load(std::memory_order_relaxed), generator_peak,
                 cpu_fit, memory_fit, best);
             if (!options.out_file.empty())
