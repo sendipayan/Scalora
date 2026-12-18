@@ -24,6 +24,7 @@ add_library(scalora_core
     ${WINDOW_SOURCE}
     src/helpers/exit.cpp
     src/helpers/http_client.cpp
+    src/helpers/request_spec.cpp
     src/logger.cpp
     src/utility.cpp
 )
@@ -42,6 +43,7 @@ add_executable(scalora-engine
     src/main.cpp
     src/subcommands/watch.cpp
     src/subcommands/hit.cpp
+    src/subcommands/analyze.cpp
 )
 
 target_link_libraries(scalora-engine

@@ -6,6 +6,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <unistd.h>
 
 namespace fs = std::filesystem;
 
@@ -144,3 +145,5 @@ ProcSnapshot read_proc(int pid, bool want_pss, bool want_fds) {
     s.ok = true;
     return s;
 }
+
+int self_pid() { return static_cast<int>(getpid()); }

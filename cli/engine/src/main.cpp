@@ -8,6 +8,7 @@
 #include "../headers/watch.hpp"
 #include "../headers/fancy.hpp"
 #include "../headers/hit.hpp"
+#include "../headers/analyze.hpp"
 
 int main(int argc, char **argv)
 {
@@ -35,7 +36,8 @@ int main(int argc, char **argv)
 
     const std::unordered_map<std::string, Command> commands = {
         {"watch", Watch::watch_command},
-        {"hit", Hit::hit_command}};
+        {"hit", Hit::hit_command},
+        {"analyze", Analyze::analyze_command}};
 
     if (argc < 2)
     {

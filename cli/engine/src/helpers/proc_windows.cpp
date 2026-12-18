@@ -203,3 +203,5 @@ ProcSnapshot read_proc(int pid, bool want_pss, bool want_fds)
     CloseHandle(process);
     return s;
 }
+
+int self_pid() { return static_cast<int>(GetCurrentProcessId()); }

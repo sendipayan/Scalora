@@ -59,6 +59,9 @@ public:
     // window N ended, so windows never overlap or leave gaps.
     WindowResult run_window(int interval_ms, const std::atomic<bool>& stop);
 
+    std::chrono::steady_clock::time_point t0() const { return t0_; }
+    static long cpu_clock_ticks_per_second();
+
 private:
     using Clock = std::chrono::steady_clock;
     struct Edge {
@@ -68,9 +71,6 @@ private:
         std::map<int, P> procs;
     };
     bool take_edge(Edge& e);
-    // Defined by the OS-specific window.cpp/window_windows.cpp implementation.
-    static long cpu_clock_ticks_per_second();
-
     int port_, sub_ms_;
     Clock::time_point t0_;
     Edge prev_;

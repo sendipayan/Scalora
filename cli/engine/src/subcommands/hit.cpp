@@ -5,6 +5,7 @@
 #include "../../headers/histogram.hpp"
 #include "../../headers/http_client.hpp"
 #include "../../headers/exit.hpp"
+#include "../../headers/request_spec.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -36,99 +37,16 @@ namespace Hit
             return Utility::usage_error(message, "hit");
         }
 
-        constexpr int kDefaultTimeoutMs = 10000; // default per send/receive wait
+        using Request::HttpMethod;
 
-        enum class HttpMethod
-        {
-            Get,
-            Head,
-            Post,
-            Put,
-            Delete,
-            Connect,
-            Options,
-            Trace,
-            Patch
-        };
-
-        struct HitOptions
+        struct HitOptions : Request::RequestSpec
         {
             std::string url;
             int requests = 0;
             int concurrency = 1;
-            int timeout_ms = kDefaultTimeoutMs;
-            HttpMethod method = HttpMethod::Get;
-            std::string body;
-            bool body_set = false;              // -b was given (even if empty)
-            bool body_from_file = false;        // --body-file was given
-            std::string body_file;              // --body-file source path
-            std::vector<std::string> headers;   // extra -H headers, canonical "Name: value"
             bool json = false;
             int warmup = 0;
         };
-
-        bool parse_http_method(std::string_view input, HttpMethod &method)
-        {
-            std::string uppercase_method(input);
-            std::transform(uppercase_method.begin(), uppercase_method.end(),
-                           uppercase_method.begin(), [](unsigned char c)
-                           { return static_cast<char>(std::toupper(c)); });
-
-            if (uppercase_method.empty())
-            {
-                return false;
-            }
-
-            if (uppercase_method == "GET") method = HttpMethod::Get;
-            else if (uppercase_method == "HEAD") method = HttpMethod::Head;
-            else if (uppercase_method == "POST") method = HttpMethod::Post;
-            else if (uppercase_method == "PUT") method = HttpMethod::Put;
-            else if (uppercase_method == "DELETE") method = HttpMethod::Delete;
-            else if (uppercase_method == "CONNECT") method = HttpMethod::Connect;
-            else if (uppercase_method == "OPTIONS") method = HttpMethod::Options;
-            else if (uppercase_method == "TRACE") method = HttpMethod::Trace;
-            else if (uppercase_method == "PATCH") method = HttpMethod::Patch;
-            else return false;
-
-            return true;
-        }
-
-        std::string http_method_name(HttpMethod method)
-        {
-            switch (method)
-            {
-            case HttpMethod::Get: return "GET";
-            case HttpMethod::Head: return "HEAD";
-            case HttpMethod::Post: return "POST";
-            case HttpMethod::Put: return "PUT";
-            case HttpMethod::Delete: return "DELETE";
-            case HttpMethod::Connect: return "CONNECT";
-            case HttpMethod::Options: return "OPTIONS";
-            case HttpMethod::Trace: return "TRACE";
-            case HttpMethod::Patch: return "PATCH";
-            }
-            return "GET";
-        }
-
-        bool is_http_target(std::string_view url)
-        {
-            const std::string lower_url = Utility::toLower(std::string(url));
-            if (lower_url.starts_with("http://"))
-            {
-                return lower_url.size() > std::string_view("http://").size();
-            }
-
-            if (!lower_url.starts_with("localhost"))
-            {
-                return false;
-            }
-
-            return lower_url.size() == std::string_view("localhost").size() ||
-                   lower_url[std::string_view("localhost").size()] == ':' ||
-                   lower_url[std::string_view("localhost").size()] == '/' ||
-                   lower_url[std::string_view("localhost").size()] == '?' ||
-                   lower_url[std::string_view("localhost").size()] == '#';
-        }
 
         // ------------------------------------------------------------------
         // Load generation
@@ -140,8 +58,6 @@ namespace Hit
 
         std::atomic<bool> g_stop{false};
         void on_signal(int) { g_stop = true; }
-
-        std::string human_bytes(double value);
 
         constexpr char kProgressRule[] =
             "+------------------+-----------------+------------+----------------+------------------+";
@@ -161,7 +77,7 @@ namespace Hit
                       << std::setw(15) << sent << " | "
                       << std::setw(10) << failed << " | "
                       << std::setw(14) << mean << " | "
-                      << std::setw(16) << human_bytes(static_cast<double>(bytes)) << " |"
+                      << std::setw(16) << Request::human_bytes(static_cast<double>(bytes)) << " |"
                       << std::flush;
         }
 
@@ -183,144 +99,9 @@ namespace Hit
             return 1;
         }
 
-        std::string human_bytes(double value)
-        {
-            const char *units[] = {"B", "KB", "MB", "GB", "TB"};
-            int unit = 0;
-            while (value >= 1024.0 && unit < 4)
-            {
-                value /= 1024.0;
-                ++unit;
-            }
-            char buffer[32];
-            std::snprintf(buffer, sizeof buffer, "%.1f %s", value, units[unit]);
-            return buffer;
-        }
-
         double to_ms(std::uint64_t microseconds)
         {
             return static_cast<double>(microseconds) / 1000.0;
-        }
-
-        // Auto-pick a Content-Type for -b bodies when the user did not pass -H "Content-Type: ...".
-        std::string guess_content_type(const std::string &body)
-        {
-            const auto first = body.find_first_not_of(" \t\r\n");
-            if (first != std::string::npos && (body[first] == '{' || body[first] == '['))
-            {
-                return "application/json";
-            }
-            return "text/plain";
-        }
-
-        std::string_view trim_ows(std::string_view text)
-        {
-            while (!text.empty() && (text.front() == ' ' || text.front() == '\t'))
-                text.remove_prefix(1);
-            while (!text.empty() && (text.back() == ' ' || text.back() == '\t'))
-                text.remove_suffix(1);
-            return text;
-        }
-
-        bool valid_header_name(std::string_view name)
-        {
-            if (name.empty()) return false;
-            for (unsigned char c : name)
-            {
-                if (std::isalnum(c)) continue;
-                switch (c)
-                {
-                case '!': case '#': case '$': case '%': case '&': case '\'':
-                case '*': case '+': case '-': case '.': case '^': case '_':
-                case '`': case '|': case '~':
-                    break;
-                default:
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        bool parse_custom_header(std::string_view input, std::string &canonical, std::string &error)
-        {
-            for (unsigned char c : input)
-            {
-                if (c == '\r' || c == '\n' || c == '\0' ||
-                    (c < 0x20 && c != '\t') || c == 0x7f)
-                {
-                    error = "header contains control characters";
-                    return false;
-                }
-            }
-
-            const size_t colon = input.find(':');
-            if (colon == std::string_view::npos)
-            {
-                error = "expects \"Name: value\"";
-                return false;
-            }
-
-            const std::string_view name = trim_ows(input.substr(0, colon));
-            const std::string_view value = trim_ows(input.substr(colon + 1));
-            if (!valid_header_name(name))
-            {
-                error = "invalid header name: " + std::string(name);
-                return false;
-            }
-            if (Utility::toLower(std::string(name)) == "content-length")
-            {
-                error = "cannot set Content-Length; use -b to set the body";
-                return false;
-            }
-
-            canonical = std::string(name) + ": " + std::string(value);
-            return true;
-        }
-
-        bool has_header_named(const std::vector<std::string> &headers, std::string_view wanted)
-        {
-            for (const auto &header : headers)
-            {
-                const size_t colon = header.find(':');
-                if (colon == std::string::npos) continue;
-                if (Utility::toLower(header.substr(0, colon)) == std::string(wanted))
-                    return true;
-            }
-            return false;
-        }
-
-        std::string json_string(std::string_view value)
-        {
-            constexpr char hex[] = "0123456789abcdef";
-            std::string escaped;
-            escaped.reserve(value.size() + 2);
-            escaped.push_back('"');
-            for (unsigned char c : value)
-            {
-                switch (c)
-                {
-                case '"': escaped += "\\\""; break;
-                case '\\': escaped += "\\\\"; break;
-                case '\b': escaped += "\\b"; break;
-                case '\f': escaped += "\\f"; break;
-                case '\n': escaped += "\\n"; break;
-                case '\r': escaped += "\\r"; break;
-                case '\t': escaped += "\\t"; break;
-                default:
-                    if (c < 0x20)
-                    {
-                        escaped += "\\u00";
-                        escaped.push_back(hex[c >> 4]);
-                        escaped.push_back(hex[c & 0x0f]);
-                    }
-                    else
-                    {
-                        escaped.push_back(static_cast<char>(c));
-                    }
-                }
-            }
-            escaped.push_back('"');
-            return escaped;
         }
 
         void print_json_report(const HitOptions &options, const std::string &method,
@@ -333,12 +114,12 @@ namespace Hit
                                std::uint64_t bytes)
         {
             const std::uint64_t attempts = completed + failed;
-            const std::string url_json = json_string(options.url);
-            const std::string method_json = json_string(method);
-            const std::string body_json = json_string(body_label);
+            const std::string url_json = Request::json_string(options.url);
+            const std::string method_json = Request::json_string(method);
+            const std::string body_json = Request::json_string(body_label);
             const std::string first_error_json = first_error.empty()
                 ? "null"
-                : json_string(first_error);
+                : Request::json_string(first_error);
 
             std::printf(
                 "{\n"
@@ -422,9 +203,9 @@ namespace Hit
             const std::string method = http_method_name(options.method);
             const bool head_request = options.method == HttpMethod::Head;
             std::vector<std::string> headers = options.headers;
-            if (!options.body.empty() && !has_header_named(headers, "content-type"))
+            if (!options.body.empty() && !Request::has_header_named(headers, "content-type"))
             {
-                headers.push_back("Content-Type: " + guess_content_type(options.body));
+                headers.push_back("Content-Type: " + Request::guess_content_type(options.body));
             }
             const std::string request = build_request(method, url, headers, options.body);
 
@@ -694,8 +475,8 @@ namespace Hit
                 std::cout << Colors::GRAY << "First error  " << Colors::RESET << first_error << '\n';
             }
 
-            std::cout << Colors::GRAY << "Data         " << Colors::RESET << human_bytes(static_cast<double>(bytes))
-                      << "  (" << human_bytes(static_cast<double>(bytes) / seconds) << "/s)\n";
+            std::cout << Colors::GRAY << "Data         " << Colors::RESET << Request::human_bytes(static_cast<double>(bytes))
+                      << "  (" << Request::human_bytes(static_cast<double>(bytes) / seconds) << "/s)\n";
             }
 
             return success == 0 ? 1 : 0;   // exit code 1 when no request succeeded
@@ -716,7 +497,7 @@ namespace Hit
             }
         }
 
-        if (argc < 3 || !is_http_target(argv[2]))
+        if (argc < 3 || !Request::is_http_target(argv[2]))
         {
             return usage_error(
                 "a valid " + std::string(Colors::GREEN) +
@@ -728,6 +509,14 @@ namespace Hit
         for (int i = 3; i < argc; ++i)
         {
             const std::string_view argument{argv[i]};
+
+            std::string request_error;
+            const Request::FlagResult request_flag =
+                Request::parse_request_flag(argc, argv, i, options, request_error);
+            if (request_flag == Request::FlagResult::Consumed)
+                continue;
+            if (request_flag == Request::FlagResult::Error)
+                return usage_error(request_error);
 
             if (argument == "-h" || argument == "--help")
             {
@@ -765,9 +554,7 @@ namespace Hit
                 continue;
             }
 
-            if (argument == "-n" || argument == "-c" ||
-                argument == "-m" || argument == "-b" || argument == "-H" ||
-                argument == "--timeout" || argument == "--body-file")
+            if (argument == "-n" || argument == "-c")
             {
                 if (i + 1 >= argc)
                 {
@@ -777,8 +564,7 @@ namespace Hit
                 }
 
                 const std::string_view value{argv[++i]};
-                if (argument == "-n" || argument == "-c" ||
-                    argument == "--timeout")
+                if (argument == "-n" || argument == "-c")
                 {
                     int parsed_value = 0;
                     if (!Utility::parse_positive_int(value, parsed_value))
@@ -793,64 +579,10 @@ namespace Hit
                     {
                         options.requests = parsed_value;
                     }
-                    else if (argument == "-c")
+                    else
                     {
                         options.concurrency = parsed_value;
                     }
-                    else
-                    {
-                        if (parsed_value < 100)
-                        {
-                            return usage_error(
-                                std::string(Colors::RED) + "--timeout" + Colors::RESET +
-                                " must be at least 100 ms");
-                        }
-                        options.timeout_ms = parsed_value;
-                    }
-                }
-                else if (argument == "-m")
-                {
-                    if (!parse_http_method(value, options.method))
-                    {
-                        return usage_error(
-                            "unsupported HTTP method: " +
-                            std::string(Colors::RED) + std::string(value));
-                    }
-                }
-                else if (argument == "-H")
-                {
-                    std::string header, error;
-                    if (!parse_custom_header(value, header, error))
-                    {
-                        return usage_error(
-                            std::string(Colors::RED) + "-H" + Colors::RESET +
-                            " " + error);
-                    }
-                    options.headers.push_back(header);
-                }
-                else if (argument == "--body-file")
-                {
-                    if (options.body_set)
-                    {
-                        return usage_error(
-                            std::string(Colors::RED) + "--body-file" + Colors::RESET +
-                            " cannot be used together with " +
-                            std::string(Colors::GREEN) + "-b" + Colors::RESET);
-                    }
-                    options.body_file = value;
-                    options.body_from_file = true;
-                }
-                else
-                {
-                    if (options.body_from_file)
-                    {
-                        return usage_error(
-                            std::string(Colors::GREEN) + "-b" + Colors::RESET +
-                            " cannot be used together with " +
-                            std::string(Colors::RED) + "--body-file" + Colors::RESET);
-                    }
-                    options.body = value;
-                    options.body_set = true;
                 }
 
                 continue;
@@ -890,32 +622,10 @@ namespace Hit
                 std::to_string(options.requests) + ")");
         }
 
-        if (options.body_from_file)
+        std::string request_error;
+        if (!Request::finalize_request(options, request_error))
         {
-            // Read the body verbatim so newlines, indentation and non-ASCII bytes
-            // survive without going through a shell argument parser.
-            std::ifstream input(options.body_file, std::ios::binary);
-            if (!input)
-            {
-                return fail("cannot read body file: " + options.body_file);
-            }
-
-            try
-            {
-                options.body.assign(std::istreambuf_iterator<char>(input),
-                                    std::istreambuf_iterator<char>());
-            }
-            catch (const std::exception &)
-            {
-                // libstdc++ throws from the file buffer when the path is not a
-                // readable regular file (for example a directory).
-                return fail("cannot read body file: " + options.body_file);
-            }
-
-            if (input.bad())
-            {
-                return fail("cannot read body file: " + options.body_file);
-            }
+            return fail(request_error);
         }
 
         return run_hit(options);

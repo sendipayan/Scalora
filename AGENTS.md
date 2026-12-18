@@ -1,14 +1,7 @@
 # Scalora
 
 C++20 CLI for Windows and Linux that measures how many users a server can hold.
-Always read:
-@docs/00_START_HERE.md
-@docs/01_PROJECT_CONTEXT.md
 
-Read when needed (not auto-loaded):
-`docs/02_CURRENT_STATE.md`, `docs/03_WIRING_GUIDE.md`, `docs/04_CROSS_PLATFORM.md`,
-`docs/05_MEASUREMENT_DESIGN.md`, `docs/06_NEXT_STEPS.md`, `docs/07_TESTING.md`,
-`docs/08_RELEASE_AND_PACKAGING.md`
 
 ## Rules
 - Analyze first: write findings to WIRING_REPORT.md before editing any code.

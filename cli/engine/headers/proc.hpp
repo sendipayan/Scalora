@@ -21,3 +21,4 @@ std::set<int>           pids_for_inodes(const std::set<unsigned long>& inodes);
 // Roots plus all descendants, each PID exactly once.
 std::vector<int>        process_tree(const std::set<int>& roots);
 ProcSnapshot            read_proc(int pid, bool want_pss, bool want_fds);
+int                     self_pid();
