@@ -301,28 +301,6 @@ Example:
 }
 ```
 
----
-
-## What Scalora will do (the plan)
-
-Scalora is being built in stages. Each stage produces something you can run.
-
-1. **Watch a server** (`watch`, complete): live CPU, memory, threads and worker counts for the process behind any port.
-2. **Generate load** (`hit`, complete): send controlled traffic to a URL and record speed, delays and errors.
-3. **Find stable numbers**: wait until memory stops moving before recording it, so warm-up and garbage collection don't give false results.
-4. **Budget mode**: ramp up users until memory reaches the limit you set, then report how many users that was. It stops early if the server slows down or starts failing first, because memory is often not the first thing to run out.
-5. **Target mode**: apply the request rate you expect and report the memory and CPU needed, then recommend a server size.
-6. **Remote servers**: measure a server on another machine over SSH, with a small read-only helper that only streams numbers back.
-7. **Per-route profiles** (available in `analyze`): measure each page or API route separately, since a login or file upload costs far more than a health check.
-8. **Dependencies**: account for limits outside your app, such as a database connection pool.
-9. **Realism checks**: test inside containers with real memory limits, and warn about things that distort results, such as development-mode servers or debug builds.
-10. **Config suggestions**: generate rate-limit and concurrency settings for nginx or Envoy from the measured costs.
-
-Every number Scalora reports will be labeled as one of:
-
-- **measured**: observed directly during a test.
-- **projected**: calculated from measurements, not tested directly.
-- **declared**: a limit you told Scalora about, such as a database pool size.
 
 ---
 
