@@ -209,6 +209,10 @@ bool HttpClient::write_all(const std::string& data, std::string& err) {
                         static_cast<int>(data.size() - off), kSendFlags);
         if (n <= 0) {
             int e = last_err();
+            if (is_timeout(e) && stop_requested_ && !stop_requested_() &&
+                (!request_deadline_active_ ||
+                 std::chrono::steady_clock::now() < request_deadline_))
+                continue;
             timed_out_ = is_timeout(e);
             err = timed_out_ ? "send timeout" : "send failed: " + err_text(e);
             return false;
@@ -219,16 +223,22 @@ bool HttpClient::write_all(const std::string& data, std::string& err) {
 }
 
 int HttpClient::recv_more(std::string& err) {
-    if (!apply_request_timeout(err))
-        return -1;
     char tmp[16384];
-    auto n = ::recv(static_cast<sock_t>(sock_), tmp, sizeof tmp, 0);
-    if (n > 0) { buf_.append(tmp, static_cast<size_t>(n)); saw_bytes_ = true; return 1; }
-    if (n == 0) return 0;
-    int e = last_err();
-    timed_out_ = is_timeout(e);
-    err = timed_out_ ? "timeout" : "recv failed: " + err_text(e);
-    return -1;
+    for (;;) {
+        if (!apply_request_timeout(err))
+            return -1;
+        auto n = ::recv(static_cast<sock_t>(sock_), tmp, sizeof tmp, 0);
+        if (n > 0) { buf_.append(tmp, static_cast<size_t>(n)); saw_bytes_ = true; return 1; }
+        if (n == 0) return 0;
+        int e = last_err();
+        if (is_timeout(e) && stop_requested_ && !stop_requested_() &&
+            (!request_deadline_active_ ||
+             std::chrono::steady_clock::now() < request_deadline_))
+            continue;
+        timed_out_ = is_timeout(e);
+        err = timed_out_ ? "timeout" : "recv failed: " + err_text(e);
+        return -1;
+    }
 }
 
 bool HttpClient::read_response(HttpResult& r, bool head, std::string& err) {
@@ -327,6 +337,10 @@ bool HttpClient::read_response(HttpResult& r, bool head, std::string& err) {
 }
 
 bool HttpClient::apply_request_timeout(std::string& err) {
+    if (stop_requested_ && stop_requested_()) {
+        err = "request interrupted";
+        return false;
+    }
     if (!request_deadline_active_)
         return true;
 
@@ -340,7 +354,10 @@ bool HttpClient::apply_request_timeout(std::string& err) {
     const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(request_deadline_ - now).count();
     const int timeout_ms = static_cast<int>(std::min<std::int64_t>(
         remaining, std::numeric_limits<int>::max()));
-    if (!set_socket_timeouts(static_cast<sock_t>(sock_), std::max(timeout_ms, 1))) {
+    const int socket_wait_ms = stop_requested_
+        ? std::min(timeout_ms, 50)
+        : timeout_ms;
+    if (!set_socket_timeouts(static_cast<sock_t>(sock_), std::max(socket_wait_ms, 1))) {
         const int error_code = last_err();
         err = "cannot set request timeout: " + err_text(error_code);
         return false;
@@ -349,7 +366,7 @@ bool HttpClient::apply_request_timeout(std::string& err) {
 }
 
 HttpResult HttpClient::send(const std::string& request, bool head_request) {
-    return send_impl(request, head_request, 0);
+    return send_impl(request, head_request, 0, {});
 }
 
 HttpResult HttpClient::send_with_timeout(const std::string& request, bool head_request,
@@ -359,12 +376,25 @@ HttpResult HttpClient::send_with_timeout(const std::string& request, bool head_r
         result.error = "request timeout must be positive";
         return result;
     }
-    return send_impl(request, head_request, total_timeout_ms);
+    return send_impl(request, head_request, total_timeout_ms, {});
+}
+
+HttpResult HttpClient::send_with_timeout(const std::string& request, bool head_request,
+                                         int total_timeout_ms,
+                                         const std::function<bool()> &stop_requested) {
+    if (total_timeout_ms <= 0) {
+        HttpResult result;
+        result.error = "request timeout must be positive";
+        return result;
+    }
+    return send_impl(request, head_request, total_timeout_ms, stop_requested);
 }
 
 HttpResult HttpClient::send_impl(const std::string& request, bool head_request,
-                                 int total_timeout_ms) {
+                                 int total_timeout_ms,
+                                 const std::function<bool()> &stop_requested) {
     HttpResult r;
+    stop_requested_ = stop_requested;
     request_deadline_active_ = total_timeout_ms > 0;
     request_timeout_ms_ = total_timeout_ms;
     if (request_deadline_active_)
@@ -372,10 +402,15 @@ HttpResult HttpClient::send_impl(const std::string& request, bool head_request,
                             std::chrono::milliseconds(total_timeout_ms);
     struct ResetDeadline {
         bool& active;
-        ~ResetDeadline() { active = false; }
-    } reset_deadline{request_deadline_active_};
+        std::function<bool()> &stop_requested;
+        ~ResetDeadline() { active = false; stop_requested = {}; }
+    } reset_deadline{request_deadline_active_, stop_requested_};
 
     for (int attempt = 0; attempt < 2; ++attempt) {
+        if (stop_requested_ && stop_requested_()) {
+            r.error = "request interrupted";
+            return r;
+        }
         if (request_deadline_active_ && std::chrono::steady_clock::now() >= request_deadline_) {
             timed_out_ = true;
             r.error = "request timed out after " + std::to_string(request_timeout_ms_) + " ms";

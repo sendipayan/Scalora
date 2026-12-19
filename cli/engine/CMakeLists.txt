@@ -10,6 +10,10 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/../binaries")
+# Multi-config generators (such as Visual Studio) otherwise append Debug/Release.
+foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${config} "${CMAKE_SOURCE_DIR}/../binaries")
+endforeach()
 
 if(WIN32)
     set(WINDOW_SOURCE src/helpers/window_windows.cpp)
@@ -41,14 +45,20 @@ target_link_libraries(scalora_core PUBLIC Threads::Threads)
 
 add_executable(scalora-engine
     src/main.cpp
+    src/helpers/config_loader.cpp
     src/subcommands/watch.cpp
     src/subcommands/hit.cpp
+    src/subcommands/hit_engine.cpp
     src/subcommands/analyze.cpp
 )
 
 target_link_libraries(scalora-engine
     PRIVATE
     scalora_core
+)
+
+target_include_directories(scalora-engine PRIVATE
+    "${CMAKE_SOURCE_DIR}/../../third_party"
 )
 
 if(WIN32)

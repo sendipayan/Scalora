@@ -17,7 +17,7 @@ namespace Utility{
     };
 
     std::string hit_usage_text(){
-        return  std::string(Colors::RESET)+ "scalora"+ Colors::GREEN +" hit <URL>" + Colors::RESET + "    Send requests to test your URL.\n"+ 
+        return  std::string(Colors::RESET)+ "scalora"+ Colors::GREEN +" hit <URL>" + Colors::CYAN + "    Send requests to test your URL.\n"+ 
                Colors::GRAY + "Options: \n" + 
                Colors::GREEN +  "  -n <no.>          " + Colors::RESET + "No. of Requests (required)\n" +
                Colors::YELLOW + "  -c <no.>          " + Colors::RESET + "No. of concurrent Requests (default: 1)\n" +
@@ -33,7 +33,7 @@ namespace Utility{
 
     std::string watch_usage_text(){
         return std::string(Colors::RESET) + "scalora" + Colors::GREEN + " watch" +
-               Colors::RESET + "    Measure CPU, memory, threads, and file descriptors over set windows or until ESC.\n" +
+               Colors::CYAN + "    Measure CPU, memory, threads, and file descriptors over set windows or until ESC.\n" +
                Colors::GRAY + "Options:\n" +
                Colors::GREEN + "  --port <port>     " + Colors::RESET + "Port to inspect (required, 1-65535)\n" +
                Colors::YELLOW + "  --interval <ms>   " + Colors::RESET + "Sample interval in ms (default: 1000)\n" +
@@ -44,8 +44,8 @@ namespace Utility{
 
     std::string analyze_usage_text(){
         return std::string(Colors::RESET) + "scalora" + Colors::GREEN +
-               " analyze <URL> --port <port> --max-users <no.>\n" +
-               Colors::RESET + "  Ramp users step by step, watch server resources, stop at the first sign\n" +
+               " analyze <config.json> --port <port> --max-users <no.>\n" +
+               Colors::CYAN + "  Ramp users step by step, watch server resources, stop at the first sign\n" +
                "  of overload, and estimate capacity.\n" +
                Colors::GRAY + "Options:\n" +
                Colors::GREEN + "  --port <port>        " + Colors::RESET + "Port of the server process to measure (required, 1-65535)\n" +
@@ -58,7 +58,7 @@ namespace Utility{
                Colors::YELLOW + "  --think-time <ms>    " + Colors::RESET + "Mean pause between one user's requests (default: 0)\n" +
                Colors::YELLOW + "  --max-errors <pct>   " + Colors::RESET + "Stop above this error rate (default: 75%; range: 0-100%)\n" +
                Colors::YELLOW + "  --cores <no.>        " + Colors::RESET + "Deployment machine cores (default: this machine)\n" +
-               Colors::YELLOW + "  -m, -b, --body-file, -H, --timeout " + Colors::RESET + "Same request options as hit\n" +
+               Colors::YELLOW + "  --timeout <ms>       " + Colors::RESET + "Per-request timeout in ms (default: 10000, min 100)\n" +
                Colors::YELLOW + "  --json               " + Colors::RESET + "Print the final report as JSON\n" +
                Colors::YELLOW + "  --out <file>         " + Colors::RESET + "Save each step and summary as JSON\n" +
                Colors::CYAN + "  -h, --help           " + Colors::RESET + "Show this help message\n";
@@ -103,7 +103,7 @@ namespace Utility{
     std::string toLower(std::string str) {
     std::transform(str.begin(), str.end(), str.begin(),
         [](unsigned char c) {
-            return std::tolower(c);
+            return static_cast<char>(std::tolower(c));
         });
 
     return str;

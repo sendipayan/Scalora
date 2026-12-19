@@ -1,11 +1,13 @@
 #include "../../headers/analyze.hpp"
 #include "../../headers/capacity.hpp"
 #include "../../headers/colors.hpp"
+#include "../../headers/config_loader.hpp"
 #include "../../headers/exit.hpp"
 #include "../../headers/http_client.hpp"
 #include "../../headers/histogram.hpp"
-#include "../../headers/load.hpp"
+#include "../../headers/hit.hpp"
 #include "../../headers/logger.hpp"
+#include "../../headers/mix_scheduler.hpp"
 #include "../../headers/proc.hpp"
 #include "../../headers/request_spec.hpp"
 #include "../../headers/resource_track.hpp"
@@ -37,9 +39,10 @@ namespace Analyze
 
         struct Options
         {
+            std::string config_file;
             std::string url;
             std::string out_file;
-            Request::RequestSpec request;
+            int timeout_ms = 10000;
             int port = 0;
             int max_users = 0;
             int start_users = 1;
@@ -130,13 +133,17 @@ namespace Analyze
                 Logger::info(Utility::analyze_usage_text());
                 return 0;
             }
-            if (argc < 3 || !Request::is_http_target(argv[2]))
+            if (argc < 3)
             {
-                return usage_error(
-                    "a valid " + std::string(Colors::GREEN) + "http://" + Colors::RESET +
-                    " URL or " + Colors::GREEN + "localhost" + Colors::RESET + " target is required");
+                return usage_error("a JSON config file is required");
             }
-            options.url = argv[2];
+            const std::string_view config_argument{argv[2]};
+            if (Request::is_http_target(config_argument) ||
+                config_argument.find("://") != std::string_view::npos)
+            {
+                return usage_error("unknown argument: " + std::string(config_argument));
+            }
+            options.config_file = argv[2];
 
             for (int i = 3; i < argc; ++i)
             {
@@ -151,14 +158,6 @@ namespace Analyze
                     options.json = true;
                     continue;
                 }
-
-                std::string request_error;
-                const Request::FlagResult request_flag = Request::parse_request_flag(
-                    argc, argv, i, options.request, request_error);
-                if (request_flag == Request::FlagResult::Consumed)
-                    continue;
-                if (request_flag == Request::FlagResult::Error)
-                    return usage_error(request_error);
 
                 int int_value = 0;
                 double double_value = 0.0;
@@ -234,6 +233,15 @@ namespace Analyze
                         return usage_error(error);
                     options.cores = int_value;
                 }
+                else if (argument == "--timeout")
+                {
+                    if (!read_int_value(argc, argv, i, argument, false, int_value, error))
+                        return usage_error(error);
+                    if (int_value < 100)
+                        return usage_error(std::string(Colors::GREEN) + "--timeout" + Colors::RESET +
+                                           " must be at least 100 ms");
+                    options.timeout_ms = int_value;
+                }
                 else if (argument == "--out")
                 {
                     if (i + 1 >= argc)
@@ -266,12 +274,86 @@ namespace Analyze
             return std::nullopt;
         }
 
-        std::string build_wire_request(const Request::RequestSpec &request, const UrlParts &url)
+        double total_traffic(const Scenario &scenario)
         {
-            std::vector<std::string> headers = request.headers;
-            if (!request.body.empty() && !Request::has_header_named(headers, "content-type"))
-                headers.push_back("Content-Type: " + Request::guess_content_type(request.body));
-            return build_request(Request::http_method_name(request.method), url, headers, request.body);
+            double total = 0.0;
+            for (const Route &route : scenario.routes)
+                total += route.traffic;
+            return total;
+        }
+
+        std::string expected_status_text(const std::vector<int> &statuses)
+        {
+            if (statuses.empty())
+                return "2xx";
+            std::ostringstream out;
+            for (std::size_t i = 0; i < statuses.size(); ++i)
+            {
+                if (i != 0)
+                    out << ", ";
+                out << statuses[i];
+            }
+            return out.str();
+        }
+
+        void print_resolved_scenario(std::ostream &out, const Scenario &scenario)
+        {
+            const double weights = total_traffic(scenario);
+            out << Colors::CYAN << "Resolved scenario" << Colors::RESET
+                << "  " << scenario.base_url << '\n';
+            for (const Route &route : scenario.routes)
+            {
+                out << "  " << Colors::GREEN << std::fixed << std::setprecision(2)
+                    << route.traffic / weights * 100.0 << "%" << Colors::RESET
+                    << "  " << route.label << '\n';
+                for (const std::string &header : route.headers)
+                {
+                    out << "    " << header;
+                    if (route.content_type_added &&
+                        Request::has_header_named({header}, "content-type"))
+                        out << " (added)";
+                    out << '\n';
+                }
+                out << "    Body: " << route.body.size() << " bytes\n"
+                    << "    Expected status: " << expected_status_text(route.expected_status)
+                    << '\n';
+            }
+        }
+
+        bool is_local_host(std::string host)
+        {
+            host = Utility::toLower(std::move(host));
+            return host == "localhost" || host == "127.0.0.1" || host == "::1";
+        }
+
+        void print_route_table(std::ostream &out, const Scenario &scenario,
+                               const Step *best)
+        {
+            if (!best)
+                return;
+            const double weights = total_traffic(scenario);
+            out << '\n' << Colors::CYAN << "Per-route mix at safe step ("
+                << best->users << " users)" << Colors::RESET << '\n'
+                << std::left << std::setw(38) << "Route"
+                << std::right << std::setw(12) << "Configured"
+                << std::setw(12) << "Achieved"
+                << std::setw(10) << "p95 ms"
+                << std::setw(10) << "Errors" << '\n';
+            for (std::size_t i = 0; i < best->routes.size(); ++i)
+            {
+                const RouteStep &step_route = best->routes[i];
+                const double configured = scenario.routes[i].traffic / weights * 100.0;
+                out << std::left << std::setw(38) << step_route.label
+                    << std::right << std::fixed << std::setprecision(1)
+                    << std::setw(11) << configured << '%'
+                    << std::setw(11) << step_route.share_pct << '%'
+                    << std::setw(10) << step_route.p95_ms
+                    << std::setw(10) << step_route.errors << '\n';
+                if (std::abs(step_route.share_pct - configured) > 3.0)
+                    out << Colors::YELLOW << "Warning: achieved share for " << step_route.label
+                        << " differs from configured mix by more than 3 points"
+                        << Colors::RESET << '\n';
+            }
         }
 
         void print_table_header(std::ostream &out)
@@ -371,7 +453,8 @@ namespace Analyze
             return model;
         }
 
-        std::string json_report(const Options &options, double idle_cores,
+        std::string json_report(const Options &options, const Scenario &scenario,
+                                double idle_cores,
                                 const std::vector<Step> &steps, std::size_t good,
                                 Verdict stopped_by, bool interrupted, double generator_peak,
                                 const Line &cpu_fit, bool cpu_fit_fallback,
@@ -383,7 +466,19 @@ namespace Analyze
             const bool cpu_projection_available = good >= 2 && cpu_fit.valid &&
                                                   cpu_fit.c1 > 0.0 && best != nullptr;
             out << "{\"v\":1,\"url\":" << Request::json_string(options.url)
-                << ",\"port\":" << options.port
+                << ",\"routes\":[";
+            double total_traffic = 0.0;
+            for (const Route &route : scenario.routes)
+                total_traffic += route.traffic;
+            for (std::size_t i = 0; i < scenario.routes.size(); ++i)
+            {
+                if (i != 0)
+                    out << ',';
+                const Route &route = scenario.routes[i];
+                out << "{\"label\":" << Request::json_string(route.label)
+                    << ",\"weight_pct\":" << route.traffic / total_traffic * 100.0 << '}';
+            }
+            out << "],\"port\":" << options.port
                 << ",\"think_ms\":" << options.think_ms
                 << ",\"cores\":" << options.cores
                 << ",\"idle_cores\":" << idle_cores
@@ -406,11 +501,40 @@ namespace Analyze
                     << ",\"server_cores\":" << step.server_cores
                     << ",\"generator_cores\":" << step.generator_cores
                     << ",\"rss_kb\":" << step.rss_kb
-                    << ",\"verdict\":" << Request::json_string(name(step.verdict)) << '}';
+                    << ",\"routes\":[";
+                for (std::size_t route_index = 0; route_index < step.routes.size(); ++route_index)
+                {
+                    if (route_index != 0)
+                        out << ',';
+                    const RouteStep &route = step.routes[route_index];
+                    out << "{\"label\":" << Request::json_string(route.label)
+                        << ",\"ok\":" << route.ok
+                        << ",\"errors\":" << route.errors
+                        << ",\"share_pct\":" << route.share_pct
+                        << ",\"samples\":" << route.samples
+                        << ",\"latency_ms\":{\"p50\":" << route.p50_ms
+                        << ",\"p95\":" << route.p95_ms
+                        << ",\"p99\":" << route.p99_ms << '}'
+                        << ",\"judged\":" << (route.judged ? "true" : "false") << '}';
+                }
+                out << "],\"verdict\":"
+                    << Request::json_string(name(step.verdict)) << '}';
             }
             out << "],\"summary\":{\"safe_users\":" << (best ? best->users : 0)
                 << ",\"safe_rps\":" << (best ? best->rps : 0.0)
-                << ",\"stopped_by\":";
+                << ",\"achieved_mix\":[";
+            if (best)
+            {
+                for (std::size_t i = 0; i < best->routes.size(); ++i)
+                {
+                    if (i != 0)
+                        out << ',';
+                    const RouteStep &route = best->routes[i];
+                    out << "{\"label\":" << Request::json_string(route.label)
+                        << ",\"share_pct\":" << route.share_pct << '}';
+                }
+            }
+            out << "],\"stopped_by\":";
             const char *stop_name = interrupted ? "interrupted"
                                   : stopped_by == Verdict::Ok ? "max_users"
                                   : name(stopped_by);
@@ -523,29 +647,84 @@ namespace Analyze
                           << Colors::RESET << '\n';
         }
 
-        int run(const Options &options)
+        int run(const Options &options, const Scenario &scenario)
         {
             g_stop.store(false, std::memory_order_relaxed);
             register_signal_handlers(on_signal);
+            std::ostream &display = options.json ? std::cerr : std::cout;
+            print_resolved_scenario(display, scenario);
 
-            UrlParts url;
-            std::string error;
-            if (!parse_url(options.url, url, error))
-                return fail(error);
-            if (options.request.method == Request::HttpMethod::Connect)
-                return fail("CONNECT opens a proxy tunnel and cannot be used for load testing");
-
+            if (!is_local_host(scenario.base.host))
             {
-                HttpClient probe(url.host, url.port, options.request.timeout_ms);
-                if (!probe.connect(error))
-                    return fail("cannot connect to " + url.host + ":" + url.port + " (" + error + ")");
+                display << Colors::YELLOW
+                        << "Warning: resource numbers come from the local process listening on --port, "
+                           "not from remote server " << scenario.base.host
+                        << Colors::RESET << '\n';
+            }
+
+            std::vector<Hit::HitRoute> hit_routes;
+            std::vector<double> route_weights;
+            hit_routes.reserve(scenario.routes.size());
+            route_weights.reserve(scenario.routes.size());
+            for (const Route &route : scenario.routes)
+            {
+                Hit::HitRoute hit_route;
+                hit_route.label = route.label;
+                hit_route.wire_request = build_route_request(scenario, route);
+                hit_route.head = route.head;
+                hit_route.expected_status = route.expected_status;
+                hit_route.weight = route.traffic;
+                hit_routes.push_back(std::move(hit_route));
+                route_weights.push_back(route.traffic);
+            }
+
+            for (const Route &route : scenario.routes)
+            {
+                HttpClient probe(scenario.base.host, scenario.base.port, options.timeout_ms);
+                const HttpResult response = probe.send_with_timeout(
+                    build_route_request(scenario, route), route.head, options.timeout_ms);
+                if (!response.ok)
+                    return fail("route " + route.label + ": request failed: " + response.error);
+                const bool expected = route.expected_status.empty()
+                    ? response.status >= 200 && response.status < 300
+                    : std::find(route.expected_status.begin(), route.expected_status.end(),
+                                response.status) != route.expected_status.end();
+                if (!expected)
+                {
+                    return fail("route " + route.label + ": got " +
+                                std::to_string(response.status) + ", expected " +
+                                expected_status_text(route.expected_status));
+                }
+            }
+
+            if (options.warmup_requests > 0)
+            {
+                display << Colors::CYAN << "Sending " << options.warmup_requests
+                        << " warm-up request(s); excluding them from measurements."
+                        << Colors::RESET << '\n';
+                HttpClient warmup_client(scenario.base.host, scenario.base.port,
+                                         options.timeout_ms);
+                Hit::MixScheduler warmup_scheduler(route_weights);
+                for (int request_index = 0; request_index < options.warmup_requests; ++request_index)
+                {
+                    const Route &route = scenario.routes[static_cast<std::size_t>(
+                        warmup_scheduler.next())];
+                    (void)warmup_client.send_with_timeout(
+                        build_route_request(scenario, route), route.head, options.timeout_ms);
+                    if (isEscapePressed())
+                        g_stop.store(true, std::memory_order_relaxed);
+                    if (g_stop.load(std::memory_order_relaxed))
+                        return fail("stopped before any analysis step completed");
+                }
+                display << Colors::CYAN << "Warm-up request phase complete (results discarded)."
+                        << Colors::RESET << '\n';
             }
 
             ResourceTrack track(options.port, 1000);
+            std::string error;
             if (!track.start(error))
                 return fail(error);
 
-            std::ostream &display = options.json ? std::cerr : std::cout;
             display << Colors::CYAN << "Measuring idle baseline for 4 s..."
                     << Colors::RESET << '\n';
             const auto idle_from = Clock::now();
@@ -570,45 +749,8 @@ namespace Analyze
                 return fail("stopped before any analysis step completed");
             }
 
-            const std::string wire_request = build_wire_request(options.request, url);
-            const bool head_request = options.request.method == Request::HttpMethod::Head;
-            if (options.warmup_requests > 0)
-            {
-                display << Colors::CYAN << "Sending " << options.warmup_requests
-                        << " warm-up request(s); excluding them from measurements."
-                        << Colors::RESET << '\n';
-                HttpClient warmup_client(url.host, url.port, options.request.timeout_ms);
-                for (int request_index = 0; request_index < options.warmup_requests; ++request_index)
-                {
-                    const HttpResult warmup_result = warmup_client.send_with_timeout(
-                        wire_request, head_request, options.request.timeout_ms);
-                    (void)warmup_result;
-
-                    if (isEscapePressed())
-                        g_stop.store(true, std::memory_order_relaxed);
-                    if (track.target_gone())
-                    {
-                        track.stop();
-                        return fail("server stopped listening during warm-up requests");
-                    }
-                    if (g_stop.load(std::memory_order_relaxed))
-                    {
-                        track.stop();
-                        return fail("stopped before any analysis step completed");
-                    }
-                }
-                display << Colors::CYAN << "Warm-up request phase complete (results discarded)."
-                        << Colors::RESET << '\n';
-            }
-
-            Load::Config config;
-            config.url = url;
-            config.request = wire_request;
-            config.head = head_request;
-            config.timeout_ms = options.request.timeout_ms;
-            config.think_ms = options.think_ms;
-            Load::Generator generator(std::move(config));
-            const double ticks_per_second = static_cast<double>(WindowSampler::cpu_clock_ticks_per_second());
+            const double ticks_per_second =
+                static_cast<double>(WindowSampler::cpu_clock_ticks_per_second());
             auto self_ticks = []
             {
                 return read_proc(self_pid(), false, false).ticks;
@@ -617,7 +759,6 @@ namespace Analyze
             Limits limits;
             limits.max_error_pct = options.max_error_pct;
             std::vector<Step> steps;
-            std::vector<Load::Sample> carry;
             std::size_t good = 0;
             Verdict stopped_by = Verdict::Ok;
             print_table_header(display);
@@ -625,152 +766,132 @@ namespace Analyze
             for (int users = options.start_users;
                  users <= options.max_users && !g_stop.load(std::memory_order_relaxed);)
             {
-                generator.set_users(users);
-                const auto step_start = Clock::now();
-                const auto measure_start = step_start + std::chrono::seconds(options.settle_seconds);
-                auto step_end = step_start + std::chrono::seconds(options.step_seconds);
-                generator.resume();
-
-                LatencyHistogram latency;
-                std::uint64_t ok = 0;
-                std::uint64_t bad = 0;
-                auto absorb = [&]
-                {
-                    generator.drain(carry);
-                    std::vector<Load::Sample> later;
-                    later.reserve(carry.size());
-                    for (const Load::Sample &sample : carry)
-                    {
-                        if (sample.end >= step_end)
-                        {
-                            later.push_back(sample);
-                            continue;
-                        }
-                        if (sample.end < measure_start)
-                            continue; // this step's settling time, including late prior-step work
-                        if (sample.status >= 200 && sample.status < 300)
-                        {
-                            ++ok;
-                            latency.record(sample.latency_us);
-                        }
-                        else
-                        {
-                            ++bad;
-                        }
-                    }
-                    carry = std::move(later);
-                };
+                Hit::HitOptions hit_options;
+                hit_options.url = scenario.base_url;
+                hit_options.concurrency = users;
+                hit_options.routes = hit_routes;
+                hit_options.step_time_s = static_cast<double>(options.step_seconds);
+                hit_options.settle_s = static_cast<double>(options.settle_seconds);
+                hit_options.think_ms = options.think_ms;
+                hit_options.timeout_ms = options.timeout_ms;
+                hit_options.quiet = true;
+                hit_options.stop = &g_stop;
 
                 std::uint64_t generator_ticks_start = 0;
                 std::uint64_t generator_ticks_end = 0;
                 Clock::time_point generator_time_start{};
-                Clock::time_point generator_time_end{};
-                bool generator_marked = false;
-                if (options.settle_seconds == 0)
+                hit_options.on_measure_start = [&]
                 {
                     generator_ticks_start = self_ticks();
                     generator_time_start = Clock::now();
-                    generator_marked = true;
-                }
-                while (Clock::now() < step_end && !g_stop.load(std::memory_order_relaxed))
+                };
+
+                Hit::HitResult hit;
+                std::atomic<bool> run_finished{false};
+                std::jthread engine([&]
+                {
+                    hit = Hit::execute_hit(hit_options);
+                    generator_ticks_end = self_ticks();
+                    run_finished.store(true, std::memory_order_release);
+                });
+
+                while (!run_finished.load(std::memory_order_acquire))
                 {
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
                     if (isEscapePressed())
                         g_stop.store(true, std::memory_order_relaxed);
-                    absorb();
-                    const auto now = Clock::now();
-                    if (!generator_marked && now >= measure_start)
-                    {
-                        generator_ticks_start = self_ticks();
-                        generator_time_start = now;
-                        generator_marked = true;
-                    }
                     if (track.target_gone())
                     {
                         stopped_by = Verdict::TargetGone;
-                        break;
+                        g_stop.store(true, std::memory_order_relaxed);
                     }
                 }
+                if (engine.joinable())
+                    engine.join();
 
-                if (g_stop.load(std::memory_order_relaxed) || stopped_by == Verdict::TargetGone)
-                    break; // a partial step is never reported
-
-                generator.pause();
                 if (track.target_gone())
                     stopped_by = Verdict::TargetGone;
-                std::size_t pending = generator.in_flight();
-                generator.drain(carry);
-                while (pending > 0 && !g_stop.load(std::memory_order_relaxed) &&
-                       stopped_by != Verdict::TargetGone)
+                if (stopped_by == Verdict::TargetGone || g_stop.load(std::memory_order_relaxed) ||
+                    hit.interrupted)
+                    break;
+                if (!hit.error.empty())
                 {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-                    if (isEscapePressed())
-                        g_stop.store(true, std::memory_order_relaxed);
-                    if (track.target_gone())
-                    {
-                        stopped_by = Verdict::TargetGone;
-                        break;
-                    }
-                    pending = generator.in_flight();
+                    stopped_by = Verdict::TargetGone;
+                    break;
                 }
 
-                if (g_stop.load(std::memory_order_relaxed) || stopped_by == Verdict::TargetGone)
-                    break; // do not report a step interrupted while requests were draining
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
+                const ResourceTrack::Summary resources =
+                    track.summarize(hit.measure_start, hit.measure_end);
 
-                step_end = Clock::now();
-                absorb();
-                generator_ticks_end = self_ticks();
-                generator_time_end = Clock::now();
-                if (!generator_marked)
+                Step step;
+                step.users = users;
+                step.seconds = hit.seconds;
+                step.ok = hit.completed;
+                step.errors = hit.failed;
+                const std::uint64_t attempts = step.ok + step.errors;
+                step.error_pct = attempts == 0 ? 100.0 : 100.0 *
+                    static_cast<double>(step.errors) / static_cast<double>(attempts);
+                step.rps = static_cast<double>(step.ok) / step.seconds;
+                if (hit.latency.count() > 0)
                 {
-                    generator_ticks_start = generator_ticks_end;
-                    generator_time_start = generator_time_end;
+                    step.mean_ms = hit.latency.mean_us() / 1000.0;
+                    step.p50_ms = hit.latency.percentile_us(50) / 1000.0;
+                    step.p95_ms = hit.latency.percentile_us(95) / 1000.0;
+                    step.p99_ms = hit.latency.percentile_us(99) / 1000.0;
+                }
+                step.server_cores = resources.cores;
+                step.rss_kb = resources.rss_kb_max;
+                const double generator_seconds = generator_time_start == Clock::time_point{}
+                    ? hit.seconds
+                    : std::chrono::duration<double>(
+                          hit.measure_end - generator_time_start).count();
+                if (ticks_per_second > 0.0 && generator_seconds > 0.0 &&
+                    generator_ticks_end >= generator_ticks_start)
+                {
+                    step.generator_cores = static_cast<double>(
+                        generator_ticks_end - generator_ticks_start) /
+                        ticks_per_second / generator_seconds;
                 }
 
+                for (const Hit::RouteResult &route_result : hit.routes)
                 {
-                    Step step;
-                    step.users = users;
-                    step.seconds = std::chrono::duration<double>(step_end - measure_start).count();
-                    step.ok = ok;
-                    step.errors = bad;
-                    const std::uint64_t attempts = ok + bad;
-                    step.error_pct = attempts == 0 ? 100.0 : 100.0 * static_cast<double>(bad) /
-                                                               static_cast<double>(attempts);
-                    step.rps = static_cast<double>(ok) / step.seconds;
-                    if (latency.count() > 0)
+                    RouteStep route_step;
+                    route_step.label = route_result.label;
+                    route_step.ok = route_result.ok;
+                    route_step.errors = route_result.errors;
+                    const std::uint64_t route_attempts = route_step.ok + route_step.errors;
+                    route_step.share_pct = attempts == 0 ? 0.0 :
+                        100.0 * static_cast<double>(route_attempts) /
+                        static_cast<double>(attempts);
+                    route_step.samples = route_result.latency.count();
+                    if (route_step.samples > 0)
                     {
-                        step.mean_ms = latency.mean_us() / 1000.0;
-                        step.p50_ms = latency.percentile_us(50) / 1000.0;
-                        step.p95_ms = latency.percentile_us(95) / 1000.0;
-                        step.p99_ms = latency.percentile_us(99) / 1000.0;
+                        route_step.p50_ms = route_result.latency.percentile_us(50) / 1000.0;
+                        route_step.p95_ms = route_result.latency.percentile_us(95) / 1000.0;
+                        route_step.p99_ms = route_result.latency.percentile_us(99) / 1000.0;
                     }
-                    const ResourceTrack::Summary resources = track.summarize(measure_start, step_end);
-                    step.server_cores = resources.cores;
-                    step.rss_kb = resources.rss_kb_max;
-                    const double generator_seconds = std::chrono::duration<double>(
-                        generator_time_end - generator_time_start).count();
-                    if (ticks_per_second > 0.0 && generator_seconds > 0.0 &&
-                        generator_ticks_end >= generator_ticks_start)
-                        step.generator_cores = static_cast<double>(generator_ticks_end - generator_ticks_start) /
-                                                ticks_per_second / generator_seconds;
-
-                    step.verdict = judge(step, limits, !steps.empty());
-                    steps.push_back(step);
-                    print_step(display, steps.back());
-                    if (step.verdict != Verdict::Ok)
-                    {
-                        stopped_by = step.verdict;
-                        break;
-                    }
-                    ++good;
+                    // Route latency is informational; the existing analyzer judge
+                    // has no latency threshold to apply.
+                    route_step.judged = false;
+                    step.routes.push_back(std::move(route_step));
                 }
+
+                step.verdict = judge(step, limits, !steps.empty());
+                steps.push_back(std::move(step));
+                print_step(display, steps.back());
+                if (steps.back().verdict != Verdict::Ok)
+                {
+                    stopped_by = steps.back().verdict;
+                    break;
+                }
+                ++good;
 
                 if (options.step_users > options.max_users - users)
                     break;
                 users += options.step_users;
             }
 
-            generator.stop();
             track.stop();
 
             std::vector<double> rates, server_cpu, user_counts, rss_mb;
@@ -790,19 +911,22 @@ namespace Analyze
                 generator_peak = std::max(generator_peak, step.generator_cores);
 
             if (!options.json)
-                print_summary(std::cout, options, idle_cores, good, stopped_by,
+                print_summary(display, options, idle_cores, good, stopped_by,
                               g_stop.load(std::memory_order_relaxed), generator_peak,
                               cpu_fit, cpu_model.median_fallback, memory_fit, best);
             else if (generator_peak > 0.25 * options.cores)
-                std::cerr << Colors::YELLOW << "Warning: Scalora itself used " << std::fixed << std::setprecision(2)
-                          << generator_peak << " cores; results partly measure the load generator"
+                std::cerr << Colors::YELLOW << "Warning: Scalora itself used "
+                          << std::fixed << std::setprecision(2) << generator_peak
+                          << " cores; results partly measure the load generator"
                           << Colors::RESET << '\n';
 
             if (options.think_ms == 0 && options.json)
-                std::cerr << Colors::GRAY << "Note: no --think-time: \"users\" are back-to-back clients; real users pause, so expect more"
+                std::cerr << Colors::GRAY
+                          << "Note: no --think-time: \"users\" are back-to-back clients; real users pause, so expect more"
                           << Colors::RESET << '\n';
 
-            const std::string report = json_report(options, idle_cores, steps, good,
+            print_route_table(display, scenario, best);
+            const std::string report = json_report(options, scenario, idle_cores, steps, good,
                 stopped_by, g_stop.load(std::memory_order_relaxed), generator_peak,
                 cpu_fit, cpu_model.median_fallback, memory_fit, best);
             if (!options.out_file.empty())
@@ -834,8 +958,10 @@ namespace Analyze
         if (const auto code = parse_args(argc, argv, options))
             return *code;
         std::string error;
-        if (!Request::finalize_request(options.request, error))
+        Scenario scenario;
+        if (!load_scenario(options.config_file, scenario, error))
             return fail(error);
-        return run(options);
+        options.url = scenario.base_url;
+        return run(options, scenario);
     }
 }

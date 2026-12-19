@@ -21,6 +21,19 @@ namespace Analyze
         return "unknown";
     }
 
+    struct RouteStep
+    {
+        std::string label;
+        std::uint64_t ok = 0;
+        std::uint64_t errors = 0;
+        double share_pct = 0.0;
+        double p50_ms = 0.0;
+        double p95_ms = 0.0;
+        double p99_ms = 0.0;
+        std::uint64_t samples = 0;
+        bool judged = false;
+    };
+
     struct Step
     {
         int users = 0;
@@ -36,6 +49,7 @@ namespace Analyze
         double server_cores = 0.0;
         double generator_cores = 0.0;
         long rss_kb = 0;
+        std::vector<RouteStep> routes;
         Verdict verdict = Verdict::Ok;
     };
 

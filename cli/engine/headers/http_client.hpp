@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <chrono>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,9 @@ public:
     HttpResult send(const std::string& request, bool head_request = false);
     HttpResult send_with_timeout(const std::string& request, bool head_request,
                                  int total_timeout_ms);
+    HttpResult send_with_timeout(const std::string& request, bool head_request,
+                                 int total_timeout_ms,
+                                 const std::function<bool()> &stop_requested);
     void close();
     bool connected() const { return sock_ != -1; }
 
@@ -47,7 +51,8 @@ private:
     bool read_response(HttpResult& r, bool head, std::string& err);
     bool apply_request_timeout(std::string& err);
     HttpResult send_impl(const std::string& request, bool head_request,
-                         int total_timeout_ms);
+                         int total_timeout_ms,
+                         const std::function<bool()> &stop_requested);
 
     std::string host_, port_;
     int timeout_ms_;
@@ -58,4 +63,5 @@ private:
     bool request_deadline_active_ = false;
     int request_timeout_ms_ = 0;
     std::chrono::steady_clock::time_point request_deadline_{};
+    std::function<bool()> stop_requested_;
 };
