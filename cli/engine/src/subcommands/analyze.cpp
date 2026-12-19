@@ -333,21 +333,19 @@ namespace Analyze
                 << ",\"judged\":" << (route.judged ? "true" : "false") << '}';
         }
 
-        void print_last_step_route_errors(std::ostream &out, const Scenario &scenario,
-                                          const Step *last_step)
+        void print_step_route_errors(std::ostream &out, const Scenario &scenario,
+                                     const Step &step)
         {
-            if (!last_step)
-                return;
-            const bool has_errors = std::any_of(last_step->routes.begin(), last_step->routes.end(),
+            const bool has_errors = std::any_of(step.routes.begin(), step.routes.end(),
                 [](const RouteStep &route) { return route.errors > 0; });
             if (!has_errors)
                 return;
 
-            out << '\n' << Colors::YELLOW << "Route errors at last measured step ("
-                << last_step->users << " users)" << Colors::RESET << '\n';
-            for (std::size_t i = 0; i < last_step->routes.size(); ++i)
+            out << '\n' << Colors::YELLOW << "Route errors at step ("
+                << step.users << " users)" << Colors::RESET << '\n';
+            for (std::size_t i = 0; i < step.routes.size(); ++i)
             {
-                const RouteStep &route_result = last_step->routes[i];
+                const RouteStep &route_result = step.routes[i];
                 if (route_result.errors == 0)
                     continue;
 
@@ -1019,8 +1017,8 @@ namespace Analyze
                           << Colors::RESET << '\n';
 
             print_route_table(display, scenario, best);
-            print_last_step_route_errors(display, scenario,
-                                        steps.empty() ? nullptr : &steps.back());
+            for (const Step &step : steps)
+                print_step_route_errors(display, scenario, step);
             const std::string report = json_report(options, scenario, idle_cores, steps, good,
                 stopped_by, g_stop.load(std::memory_order_relaxed), generator_peak,
                 cpu_fit, cpu_model.median_fallback, memory_fit, best);
