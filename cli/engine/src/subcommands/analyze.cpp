@@ -130,7 +130,7 @@ namespace Analyze
             if (argc >= 3 && (std::string_view(argv[2]) == "-h" ||
                               std::string_view(argv[2]) == "--help"))
             {
-                Logger::info(Utility::analyze_usage_text());
+                Logger::info(Utility::analyze_usage_text()+Utility::config_json());
                 return 0;
             }
             if (argc < 3)
@@ -150,7 +150,7 @@ namespace Analyze
                 const std::string_view argument{argv[i]};
                 if (argument == "-h" || argument == "--help")
                 {
-                    Logger::info(Utility::analyze_usage_text());
+                    Logger::info(Utility::analyze_usage_text()+Utility::config_json());
                     return 0;
                 }
                 if (argument == "--json")
