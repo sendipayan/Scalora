@@ -47,7 +47,7 @@ namespace Analyze
             int max_users = 0;
             int start_users = 1;
             int step_users = 5;
-            int step_seconds = 20;
+            int step_seconds = 10;
             int settle_seconds = 5;
             int warmup_requests = 0;
             int think_ms = 0;
@@ -403,7 +403,7 @@ namespace Analyze
         }
 
         void print_route_table(std::ostream &out, const Scenario &scenario,
-                               const Step *best)
+                               const Step *best, double max_error_pct)
         {
             if (!best)
                 return;
@@ -419,12 +419,28 @@ namespace Analyze
             {
                 const RouteStep &step_route = best->routes[i];
                 const double configured = scenario.routes[i].traffic / weights * 100.0;
+                const std::uint64_t attempts = step_route.ok + step_route.errors;
+                const double error_pct = attempts == 0 ? 0.0 :
+                    100.0 * static_cast<double>(step_route.errors) /
+                    static_cast<double>(attempts);
+                const bool over_error_limit = attempts > 0 && error_pct > max_error_pct;
+                if (over_error_limit)
+                    out << Colors::RED;
                 out << std::left << std::setw(38) << step_route.label
                     << std::right << std::fixed << std::setprecision(1)
                     << std::setw(11) << configured << '%'
                     << std::setw(11) << step_route.share_pct << '%'
-                    << std::setw(10) << step_route.p95_ms
-                    << std::setw(10) << step_route.errors << '\n';
+                    << std::setw(10);
+                if (over_error_limit || step_route.samples == 0)
+                    out << '-';
+                else
+                    out << step_route.p95_ms;
+                if (over_error_limit || step_route.samples == 0)
+                out << std::setw(10) << step_route.errors << "> max-rate ("<<max_error_pct<<" %)"
+                    << Colors::RESET << '\n';
+                else
+                out << std::setw(10) << step_route.errors 
+                    << Colors::RESET << '\n';
                 if (std::abs(step_route.share_pct - configured) > 3.0)
                     out << Colors::YELLOW << "Warning: achieved share for " << step_route.label
                         << " differs from configured mix by more than 3 points"
@@ -1016,7 +1032,7 @@ namespace Analyze
                           << "Note: no --think-time: \"users\" are back-to-back clients; real users pause, so expect more"
                           << Colors::RESET << '\n';
 
-            print_route_table(display, scenario, best);
+            print_route_table(display, scenario, best, options.max_error_pct);
             for (const Step &step : steps)
                 print_step_route_errors(display, scenario, step);
             const std::string report = json_report(options, scenario, idle_cores, steps, good,
