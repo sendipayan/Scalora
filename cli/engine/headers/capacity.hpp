@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,10 @@ namespace Analyze
         std::string label;
         std::uint64_t ok = 0;
         std::uint64_t errors = 0;
+        std::uint64_t transport_errors = 0;
+        std::uint64_t unexpected_status = 0;
+        std::map<int, std::uint64_t> status;
+        std::string first_transport_error;
         double share_pct = 0.0;
         double p50_ms = 0.0;
         double p95_ms = 0.0;

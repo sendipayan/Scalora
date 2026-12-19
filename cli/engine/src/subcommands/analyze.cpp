@@ -296,6 +296,84 @@ namespace Analyze
             return out.str();
         }
 
+        bool status_is_expected(const Route &route, int status)
+        {
+            if (route.expected_status.empty())
+                return status >= 200 && status < 300;
+            return std::find(route.expected_status.begin(), route.expected_status.end(), status) !=
+                   route.expected_status.end();
+        }
+
+        void write_route_json(std::ostringstream &out, const RouteStep &route)
+        {
+            out << "{\"label\":" << Request::json_string(route.label)
+                << ",\"ok\":" << route.ok
+                << ",\"errors\":" << route.errors
+                << ",\"transport_errors\":" << route.transport_errors
+                << ",\"unexpected_status\":" << route.unexpected_status
+                << ",\"status_counts\":{";
+            bool first_status = true;
+            for (const auto &[status, count] : route.status)
+            {
+                if (!first_status)
+                    out << ',';
+                first_status = false;
+                out << Request::json_string(std::to_string(status)) << ':' << count;
+            }
+            out << "},\"first_transport_error\":";
+            if (route.first_transport_error.empty())
+                out << "null";
+            else
+                out << Request::json_string(route.first_transport_error);
+            out << ",\"share_pct\":" << route.share_pct
+                << ",\"samples\":" << route.samples
+                << ",\"latency_ms\":{\"p50\":" << route.p50_ms
+                << ",\"p95\":" << route.p95_ms
+                << ",\"p99\":" << route.p99_ms << '}'
+                << ",\"judged\":" << (route.judged ? "true" : "false") << '}';
+        }
+
+        void print_last_step_route_errors(std::ostream &out, const Scenario &scenario,
+                                          const Step *last_step)
+        {
+            if (!last_step)
+                return;
+            const bool has_errors = std::any_of(last_step->routes.begin(), last_step->routes.end(),
+                [](const RouteStep &route) { return route.errors > 0; });
+            if (!has_errors)
+                return;
+
+            out << '\n' << Colors::YELLOW << "Route errors at last measured step ("
+                << last_step->users << " users)" << Colors::RESET << '\n';
+            for (std::size_t i = 0; i < last_step->routes.size(); ++i)
+            {
+                const RouteStep &route_result = last_step->routes[i];
+                if (route_result.errors == 0)
+                    continue;
+
+                out << "  " << route_result.label << ": " << route_result.errors
+                    << " errors (" << route_result.transport_errors << " transport, "
+                    << route_result.unexpected_status << " unexpected status)\n";
+                if (!route_result.status.empty())
+                {
+                    out << "    HTTP status counts: ";
+                    bool first_status = true;
+                    for (const auto &[status, count] : route_result.status)
+                    {
+                        if (!first_status)
+                            out << ", ";
+                        first_status = false;
+                        out << status << "=" << count;
+                        if (!status_is_expected(scenario.routes[i], status))
+                            out << " (unexpected)";
+                    }
+                    out << '\n';
+                }
+                if (!route_result.first_transport_error.empty())
+                    out << "    First transport error: " << route_result.first_transport_error << '\n';
+            }
+        }
+
         void print_resolved_scenario(std::ostream &out, const Scenario &scenario)
         {
             const double weights = total_traffic(scenario);
@@ -506,16 +584,7 @@ namespace Analyze
                 {
                     if (route_index != 0)
                         out << ',';
-                    const RouteStep &route = step.routes[route_index];
-                    out << "{\"label\":" << Request::json_string(route.label)
-                        << ",\"ok\":" << route.ok
-                        << ",\"errors\":" << route.errors
-                        << ",\"share_pct\":" << route.share_pct
-                        << ",\"samples\":" << route.samples
-                        << ",\"latency_ms\":{\"p50\":" << route.p50_ms
-                        << ",\"p95\":" << route.p95_ms
-                        << ",\"p99\":" << route.p99_ms << '}'
-                        << ",\"judged\":" << (route.judged ? "true" : "false") << '}';
+                    write_route_json(out, step.routes[route_index]);
                 }
                 out << "],\"verdict\":"
                     << Request::json_string(name(step.verdict)) << '}';
@@ -534,7 +603,26 @@ namespace Analyze
                         << ",\"share_pct\":" << route.share_pct << '}';
                 }
             }
-            out << "],\"stopped_by\":";
+            out << "],\"last_step\":";
+            if (steps.empty())
+            {
+                out << "null";
+            }
+            else
+            {
+                const Step &last_step = steps.back();
+                out << "{\"users\":" << last_step.users
+                    << ",\"verdict\":" << Request::json_string(name(last_step.verdict))
+                    << ",\"routes\":[";
+                for (std::size_t i = 0; i < last_step.routes.size(); ++i)
+                {
+                    if (i != 0)
+                        out << ',';
+                    write_route_json(out, last_step.routes[i]);
+                }
+                out << "]}";
+            }
+            out << ",\"stopped_by\":";
             const char *stop_name = interrupted ? "interrupted"
                                   : stopped_by == Verdict::Ok ? "max_users"
                                   : name(stopped_by);
@@ -860,6 +948,10 @@ namespace Analyze
                     route_step.label = route_result.label;
                     route_step.ok = route_result.ok;
                     route_step.errors = route_result.errors;
+                    route_step.transport_errors = route_result.transport_errors;
+                    route_step.unexpected_status = route_result.unexpected_status;
+                    route_step.status = route_result.status;
+                    route_step.first_transport_error = route_result.first_error;
                     const std::uint64_t route_attempts = route_step.ok + route_step.errors;
                     route_step.share_pct = attempts == 0 ? 0.0 :
                         100.0 * static_cast<double>(route_attempts) /
@@ -926,6 +1018,8 @@ namespace Analyze
                           << Colors::RESET << '\n';
 
             print_route_table(display, scenario, best);
+            print_last_step_route_errors(display, scenario,
+                                        steps.empty() ? nullptr : &steps.back());
             const std::string report = json_report(options, scenario, idle_cores, steps, good,
                 stopped_by, g_stop.load(std::memory_order_relaxed), generator_peak,
                 cpu_fit, cpu_model.median_fallback, memory_fit, best);
