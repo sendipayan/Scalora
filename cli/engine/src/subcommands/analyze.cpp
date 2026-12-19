@@ -979,9 +979,10 @@ namespace Analyze
                 }
                 ++good;
 
-                if (options.step_users > options.max_users - users)
+                const int remaining_users = options.max_users - users;
+                if (remaining_users <= 0)
                     break;
-                users += options.step_users;
+                users += std::min(options.step_users, remaining_users);
             }
 
             track.stop();
