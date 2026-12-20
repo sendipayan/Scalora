@@ -9,7 +9,7 @@
 
 namespace Analyze
 {
-    enum class Verdict { Ok, Errors, TargetGone };
+    enum class Verdict { Ok, Errors, TargetGone, CapacityLimit };
 
     inline const char *name(Verdict verdict)
     {
@@ -18,6 +18,7 @@ namespace Analyze
         case Verdict::Ok: return "ok";
         case Verdict::Errors: return "errors";
         case Verdict::TargetGone: return "target_gone";
+        case Verdict::CapacityLimit: return "inflight_limit";
         }
         return "unknown";
     }
@@ -29,6 +30,7 @@ namespace Analyze
         std::uint64_t errors = 0;
         std::uint64_t transport_errors = 0;
         std::uint64_t unexpected_status = 0;
+        std::uint64_t late_requests = 0;
         std::map<int, std::uint64_t> status;
         std::string first_transport_error;
         double share_pct = 0.0;
@@ -46,6 +48,7 @@ namespace Analyze
         double rps = 0.0;
         std::uint64_t ok = 0;
         std::uint64_t errors = 0;
+        std::uint64_t late_requests = 0;
         double error_pct = 0.0;
         double mean_ms = 0.0;
         double p50_ms = 0.0;
@@ -54,6 +57,7 @@ namespace Analyze
         double server_cores = 0.0;
         double generator_cores = 0.0;
         long rss_kb = 0;
+        bool deadline_missed = false;
         std::vector<RouteStep> routes;
         Verdict verdict = Verdict::Ok;
     };

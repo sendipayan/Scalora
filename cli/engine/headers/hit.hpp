@@ -31,6 +31,7 @@ namespace Hit
         std::uint64_t errors = 0;
         std::uint64_t transport_errors = 0;
         std::uint64_t unexpected_status = 0;
+        std::uint64_t late_requests = 0;
         std::uint64_t bytes = 0;
         std::map<int, std::uint64_t> status;
         LatencyHistogram latency;
@@ -63,6 +64,7 @@ namespace Hit
         std::function<void(std::string_view)> on_status;
         std::function<void(const HitProgress &)> on_progress;
         std::function<void()> on_measure_start;
+        std::function<void()> on_window_end;
     };
 
     struct HitResult
@@ -81,6 +83,8 @@ namespace Hit
         std::uint64_t failed = 0;
         std::uint64_t transport_errors = 0;
         std::uint64_t non_2xx = 0;
+        std::uint64_t late_requests = 0;
+        bool deadline_missed = false;
         std::string first_error;
         std::uint64_t bytes = 0;
         std::string error;

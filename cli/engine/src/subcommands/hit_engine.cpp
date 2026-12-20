@@ -12,7 +12,6 @@
 #include <future>
 #include <latch>
 #include <map>
-#include <mutex>
 #include <random>
 #include <string>
 #include <thread>
@@ -30,8 +29,10 @@ namespace Hit
         {
             LatencyHistogram latency;
             std::uint64_t success = 0;
+            std::uint64_t errors = 0;
             std::uint64_t transport_errors = 0;
             std::uint64_t non_2xx = 0;
+            std::uint64_t late_requests = 0;
             std::uint64_t bytes = 0;
             std::map<int, std::uint64_t> status;
             std::string first_error;
@@ -180,8 +181,6 @@ namespace Hit
         std::atomic<std::uint64_t> total_latency_us{0};
         std::atomic<std::uint64_t> received_bytes{0};
         std::atomic<bool> progress_done{false};
-        std::mutex completion_mutex;
-        Clock::time_point last_recorded_completion{};
         Clock::time_point t0{};
         Clock::time_point measure_start{};
         Clock::time_point deadline = Clock::time_point::max();
@@ -219,6 +218,12 @@ namespace Hit
                 warmup_done.count_down();
                 measurement_go.wait();
 
+                if (time_based && Clock::now() < measure_start &&
+                    !wait_interruptibly(measure_start - Clock::now(), deadline, stopped))
+                    return;
+                if (time_based && Clock::now() >= deadline)
+                    return;
+
                 if (options.think_ms > 0)
                 {
                     std::uniform_int_distribution<long long> first_delay(0, options.think_ms);
@@ -249,42 +254,49 @@ namespace Hit
                     const auto done = Clock::now();
                     const auto elapsed_us = static_cast<std::uint64_t>(
                         std::chrono::duration_cast<std::chrono::microseconds>(done - begin).count());
+                    const bool late = recorded && time_based && done > deadline;
 
-                    if (recorded && !response.ok)
+                    if (recorded)
                     {
-                        ++route_stats.transport_errors;
-                        failed_requests.fetch_add(1, std::memory_order_relaxed);
-                        if (route_stats.first_error.empty())
-                            route_stats.first_error = response.error;
-                    }
-                    else if (recorded)
-                    {
-                        route_stats.bytes += response.bytes;
-                        received_bytes.fetch_add(response.bytes, std::memory_order_relaxed);
-                        ++route_stats.status[response.status];
-                        const bool expected = route.expected_status.empty()
-                            ? response.status >= 200 && response.status < 300
-                            : std::find(route.expected_status.begin(), route.expected_status.end(),
-                                        response.status) != route.expected_status.end();
-                        if (!expected)
+                        if (late)
+                            ++route_stats.late_requests;
+
+                        if (!response.ok)
                         {
-                            ++route_stats.non_2xx;
+                            ++route_stats.transport_errors;
+                            ++route_stats.errors;
                             failed_requests.fetch_add(1, std::memory_order_relaxed);
+                            if (route_stats.first_error.empty())
+                                route_stats.first_error = response.error;
                         }
                         else
                         {
-                            ++route_stats.success;
-                            route_stats.latency.record(elapsed_us);
-                            total_latency_us.fetch_add(elapsed_us, std::memory_order_relaxed);
-                            completed_requests.fetch_add(1, std::memory_order_release);
+                            route_stats.bytes += response.bytes;
+                            received_bytes.fetch_add(response.bytes, std::memory_order_relaxed);
+                            ++route_stats.status[response.status];
+                            const bool expected = route.expected_status.empty()
+                                ? response.status >= 200 && response.status < 300
+                                : std::find(route.expected_status.begin(), route.expected_status.end(),
+                                            response.status) != route.expected_status.end();
+                            if (!expected)
+                            {
+                                ++route_stats.non_2xx;
+                                ++route_stats.errors;
+                                failed_requests.fetch_add(1, std::memory_order_relaxed);
+                            }
+                            else if (late)
+                            {
+                                ++route_stats.errors;
+                                failed_requests.fetch_add(1, std::memory_order_relaxed);
+                            }
+                            else
+                            {
+                                ++route_stats.success;
+                                route_stats.latency.record(elapsed_us);
+                                total_latency_us.fetch_add(elapsed_us, std::memory_order_relaxed);
+                                completed_requests.fetch_add(1, std::memory_order_release);
+                            }
                         }
-                    }
-
-                    if (recorded && time_based)
-                    {
-                        std::lock_guard lock(completion_mutex);
-                        if (done > last_recorded_completion)
-                            last_recorded_completion = done;
                     }
 
                     if (options.think_ms > 0)
@@ -354,6 +366,16 @@ namespace Hit
                 options.on_measure_start();
         }
 
+        while (time_based && Clock::now() < deadline && !stopped())
+        {
+            const auto remaining = deadline - Clock::now();
+            const auto max_slice = std::chrono::duration_cast<Clock::duration>(
+                std::chrono::milliseconds(50));
+            std::this_thread::sleep_for(std::min(remaining, max_slice));
+        }
+        if (time_based && !stopped() && options.on_window_end)
+            options.on_window_end();
+
         for (auto &thread : threads)
             thread.join();
         progress_done.store(true, std::memory_order_release);
@@ -363,9 +385,6 @@ namespace Hit
         if (time_based)
         {
             result.measure_end = deadline;
-            std::lock_guard lock(completion_mutex);
-            if (last_recorded_completion > result.measure_end)
-                result.measure_end = last_recorded_completion;
         }
         else
         {
@@ -381,9 +400,10 @@ namespace Hit
                 RouteWorkerStats &route_stats = worker_stats.routes[route_index];
                 route_result.latency.merge(route_stats.latency);
                 route_result.ok += route_stats.success;
+                route_result.errors += route_stats.errors;
                 route_result.transport_errors += route_stats.transport_errors;
                 route_result.unexpected_status += route_stats.non_2xx;
-                route_result.errors += route_stats.transport_errors + route_stats.non_2xx;
+                route_result.late_requests += route_stats.late_requests;
                 route_result.bytes += route_stats.bytes;
                 for (const auto &[code, count] : route_stats.status)
                 {
@@ -396,13 +416,15 @@ namespace Hit
 
             result.latency.merge(route_result.latency);
             result.completed += route_result.ok;
+            result.failed += route_result.errors;
             result.transport_errors += route_result.transport_errors;
             result.non_2xx += route_result.unexpected_status;
+            result.late_requests += route_result.late_requests;
             result.bytes += route_result.bytes;
             if (result.first_error.empty())
                 result.first_error = route_result.first_error;
         }
-        result.failed = result.transport_errors + result.non_2xx;
+        result.deadline_missed = result.late_requests > 0;
         result.interrupted = stopped();
 
         if (options.body_from_file)

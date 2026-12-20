@@ -56,9 +56,9 @@ namespace Utility
                Colors::GREEN + "  --max-users <no.>    " + Colors::RESET + "Highest number of users to ramp to (required, max 2000)\n" +
                Colors::YELLOW + "  --start <no.>        " + Colors::RESET + "Users in the first step (default: 1)\n" +
                Colors::YELLOW + "  --step <no.>         " + Colors::RESET + "Users added per step (default: 5)\n" +
-               Colors::YELLOW + "  --step-time <s>      " + Colors::RESET + "Minimum step time; waits for in-flight requests (default: 10)\n" +
+               Colors::YELLOW + "  --step-time <s>      " + Colors::RESET + "Measured step window in s; late requests finish in background (default: 10)\n" +
                Colors::YELLOW + "  --settle <s>         " + Colors::RESET + "Seconds at each step start excluded from results (default: 5)\n" +
-               Colors::YELLOW + "  --warmup <n>         " + Colors::RESET + "Serial requests to send before measuring (default: 0; excluded)\n" +
+               Colors::YELLOW + "  --warmup <n>         " + Colors::RESET + "Serial requests validated before measuring (default: 0; excluded)\n" +
                Colors::YELLOW + "  --think-time <ms>    " + Colors::RESET + "Mean pause between one user's requests (default: 0)\n" +
                Colors::YELLOW + "  --max-errors <pct>   " + Colors::RESET + "Stop above this error rate (default: 75%; range: 0-100%)\n" +
                Colors::YELLOW + "  --cores <no.>        " + Colors::RESET + "Deployment machine cores (default: this machine)\n" +
