@@ -83,7 +83,8 @@ namespace Utility
                "    body             Optional string, object, or array; objects/arrays are JSON encoded.\n" +
                "    body_file        Optional binary file path relative to this config file.\n" +
                "    expected_status  Optional status code or array (100-599; default: any 2xx).\n" +
-               "    traffic          Optional positive numeric weight (default: 1; weights are normalized).\n\n" +
+               "    traffic          Optional percentage from 0 to 100 (default: 0); all routes must total 100%.\n" +
+               "                     A route with 0% traffic receives a warning and no requests.\n\n" +
                "Example:\n" +
                "  {\n" +
                "      \"url\": \"http://localhost:8080/api\",\n" +
@@ -108,13 +109,13 @@ namespace Utility
                "                  \"score\": 42\n" +
                "              },\n" +
                "              \"expected_status\": 200,\n" +
-               "              \"traffic\": 70\n" +
+               "              \"traffic\": 60\n" +
                "          },\n" +
                "          {\n" +
                "              \"path\": \"/upload\",\n" +
                "              \"method\": \"POST\",\n" +
                "              \"body_file\": \"payload.bin\",\n" +
-               "              \"traffic\": 1\n" +
+               "              \"traffic\": 10\n" +
                "          }\n" +
                "      ]\n" +
                "  }\n";

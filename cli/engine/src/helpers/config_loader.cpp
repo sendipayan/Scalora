@@ -369,13 +369,13 @@ namespace Analyze
             {
                 if (!traffic_it->is_number())
                 {
-                    set_error(error, file, location + ".traffic", "expected a positive number");
+                    set_error(error, file, location + ".traffic", "expected a percentage from 0 to 100");
                     return false;
                 }
                 route.traffic = traffic_it->get<double>();
-                if (!std::isfinite(route.traffic) || route.traffic <= 0.0)
+                if (!std::isfinite(route.traffic) || route.traffic < 0.0 || route.traffic > 100.0)
                 {
-                    set_error(error, file, location + ".traffic", "must be greater than zero");
+                    set_error(error, file, location + ".traffic", "must be between 0 and 100");
                     return false;
                 }
             }
@@ -496,12 +496,16 @@ namespace Analyze
                              seen_paths, route, error))
                 return false;
             total_traffic += route.traffic;
-            if (!std::isfinite(total_traffic))
-            {
-                set_error(error, file, "routes", "traffic weights overflow their numeric range");
-                return false;
-            }
             scenario.routes.push_back(std::move(route));
+        }
+        if (!std::isfinite(total_traffic) || std::abs(total_traffic - 100.0) > 1e-6)
+        {
+            std::ostringstream total_text;
+            total_text << total_traffic;
+            set_error(error, file, "routes",
+                      "traffic percentages must add up to 100 (total is " +
+                      total_text.str() + "%)");
+            return false;
         }
         out = std::move(scenario);
         return true;

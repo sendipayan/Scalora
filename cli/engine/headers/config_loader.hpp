@@ -15,7 +15,7 @@ namespace Analyze
         std::vector<std::string> headers;
         std::string body;
         std::vector<int> expected_status;
-        double traffic = 1.0;
+        double traffic = 0.0;
         bool head = false;
         bool content_type_added = false;
     };

@@ -313,6 +313,18 @@ namespace Analyze
             return total;
         }
 
+        std::vector<std::size_t> active_route_indices(const Scenario &scenario)
+        {
+            std::vector<std::size_t> indices;
+            indices.reserve(scenario.routes.size());
+            for (std::size_t i = 0; i < scenario.routes.size(); ++i)
+            {
+                if (scenario.routes[i].traffic > 0.0)
+                    indices.push_back(i);
+            }
+            return indices;
+        }
+
         std::string expected_status_text(const std::vector<int> &statuses)
         {
             if (statuses.empty())
@@ -433,7 +445,8 @@ namespace Analyze
         }
 
         void print_step_route_errors(std::ostream &out, const Scenario &scenario,
-                                     const Step &step)
+                                     const Step &step,
+                                     const std::vector<std::size_t> &active_indices)
         {
             const bool has_errors = std::any_of(step.routes.begin(), step.routes.end(),
                 [](const RouteStep &route) { return route.errors > 0; });
@@ -462,7 +475,8 @@ namespace Analyze
                             out << ", ";
                         first_status = false;
                         out << status << "=" << count;
-                        if (!status_is_expected(scenario.routes[i], status))
+                        if (i >= active_indices.size() ||
+                            !status_is_expected(scenario.routes[active_indices[i]], status))
                             out << " (unexpected)";
                     }
                     out << '\n';
@@ -522,7 +536,8 @@ namespace Analyze
         }
 
         void print_route_table(std::ostream &out, const Scenario &scenario,
-                               const Step *best, double max_error_pct)
+                               const Step *best, double max_error_pct,
+                               const std::vector<std::size_t> &active_indices)
         {
             if (!best)
                 return;
@@ -537,7 +552,9 @@ namespace Analyze
             for (std::size_t i = 0; i < best->routes.size(); ++i)
             {
                 const RouteStep &step_route = best->routes[i];
-                const double configured = scenario.routes[i].traffic / weights * 100.0;
+                const double configured = i < active_indices.size()
+                    ? scenario.routes[active_indices[i]].traffic / weights * 100.0
+                    : step_route.share_pct;
                 const std::uint64_t attempts = step_route.ok + step_route.errors;
                 const double error_pct = attempts == 0 ? 0.0 :
                     100.0 * static_cast<double>(step_route.errors) /
@@ -885,6 +902,14 @@ namespace Analyze
             register_signal_handlers(on_signal);
             std::ostream &display = options.json ? std::cerr : std::cout;
             print_resolved_scenario(display, scenario);
+            const std::vector<std::size_t> active_indices = active_route_indices(scenario);
+            for (const Route &route : scenario.routes)
+            {
+                if (route.traffic <= 0.0)
+                    display << Colors::YELLOW << "Warning: route " << route.label
+                            << " has 0% traffic; no requests will be sent to it."
+                            << Colors::RESET << '\n';
+            }
 
             if (!is_local_host(scenario.base.host))
             {
@@ -896,10 +921,11 @@ namespace Analyze
 
             std::vector<Hit::HitRoute> hit_routes;
             std::vector<double> route_weights;
-            hit_routes.reserve(scenario.routes.size());
-            route_weights.reserve(scenario.routes.size());
-            for (const Route &route : scenario.routes)
+            hit_routes.reserve(active_indices.size());
+            route_weights.reserve(active_indices.size());
+            for (std::size_t route_index : active_indices)
             {
+                const Route &route = scenario.routes[route_index];
                 Hit::HitRoute hit_route;
                 hit_route.label = route.label;
                 hit_route.wire_request = build_route_request(scenario, route);
@@ -910,8 +936,9 @@ namespace Analyze
                 route_weights.push_back(route.traffic);
             }
 
-            for (const Route &route : scenario.routes)
+            for (std::size_t route_index : active_indices)
             {
+                const Route &route = scenario.routes[route_index];
                 HttpClient probe(scenario.base.host, scenario.base.port, options.timeout_ms);
                 const HttpResult response = probe.send_with_timeout(
                     build_route_request(scenario, route), route.head, options.timeout_ms);
@@ -942,8 +969,8 @@ namespace Analyze
                 std::string first_warmup_error;
                 for (int request_index = 0; request_index < options.warmup_requests; ++request_index)
                 {
-                    const Route &route = scenario.routes[static_cast<std::size_t>(
-                        warmup_scheduler.next())];
+                    const Route &route = scenario.routes[active_indices[
+                        static_cast<std::size_t>(warmup_scheduler.next())]];
                     const HttpResult response = warmup_client.send_with_timeout(
                         build_route_request(scenario, route), route.head, options.timeout_ms);
                     std::string request_error;
@@ -1249,9 +1276,9 @@ namespace Analyze
                           << "Note: no --think-time: \"users\" are back-to-back clients; real users pause, so expect more"
                           << Colors::RESET << '\n';
 
-            print_route_table(display, scenario, best, options.max_error_pct);
+            print_route_table(display, scenario, best, options.max_error_pct, active_indices);
             for (const Step &step : steps)
-                print_step_route_errors(display, scenario, step);
+                print_step_route_errors(display, scenario, step, active_indices);
             for (const Step &step : steps)
                 print_step_late_routes(display, step);
             const std::string report = json_report(options, scenario, idle_cores, steps, good,

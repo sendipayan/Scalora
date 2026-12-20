@@ -256,7 +256,7 @@ Each route object supports:
 | `body` | Optional string, object, or array; objects and arrays are JSON-encoded |
 | `body_file` | Optional binary file path, relative to the config file; cannot be used with `body` |
 | `expected_status` | Optional status code or array of codes (100 to 599); default is any 2xx |
-| `traffic` | Optional positive numeric weight (default 1); weights are normalized into percentages |
+| `traffic` | Optional percentage from 0 to 100 (default `0`); all routes' traffic percentages must total 100; a route with `traffic: 0` triggers a warning and receives no requests |
 
 If a route sends a body and no `Content-Type` header is set, Scalora adds `application/json` for bodies starting with `{` or `[`, and `text/plain` otherwise.
 
@@ -286,13 +286,13 @@ Example:
                 "score": 42
             },
             "expected_status": 200,
-            "traffic": 70
+            "traffic": 60
         },
         {
             "path": "/upload",
             "method": "POST",
             "body_file": "payload.bin",
-            "traffic": 1
+            "traffic": 10
         }
     ]
 }
