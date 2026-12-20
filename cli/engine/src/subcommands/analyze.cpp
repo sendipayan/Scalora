@@ -398,9 +398,7 @@ namespace Analyze
                 step.routes.push_back(std::move(route_step));
             }
 
-            step.verdict = step.deadline_missed
-                ? Verdict::Errors
-                : judge(step, limits, check_error_rate);
+            step.verdict = judge(step, limits, check_error_rate);
             return step;
         }
 
@@ -471,6 +469,25 @@ namespace Analyze
                 }
                 if (!route_result.first_transport_error.empty())
                     out << "    First transport error: " << route_result.first_transport_error << '\n';
+            }
+        }
+
+        void print_step_late_routes(std::ostream &out, const Step &step)
+        {
+            const bool has_late = std::any_of(step.routes.begin(), step.routes.end(),
+                [](const RouteStep &route)
+                { return route.late_requests > 0 && route.errors == 0; });
+            if (!has_late)
+                return;
+
+            out << '\n' << Colors::YELLOW << "Late responses at step ("
+                << step.users << " users; counted in metrics)" << Colors::RESET << '\n';
+            for (const RouteStep &route_result : step.routes)
+            {
+                if (route_result.late_requests == 0 || route_result.errors != 0)
+                    continue;
+                out << "  " << route_result.label << ": " << route_result.late_requests
+                    << " late\n";
             }
         }
 
@@ -563,8 +580,6 @@ namespace Analyze
         {
             if (step.verdict == Verdict::Ok)
                 return "";
-            if (step.deadline_missed)
-                return "request did not finish within step deadline";
             if (step.ok == 0 && step.errors == 0)
                 return "no completed requests";
             switch (step.verdict)
@@ -586,7 +601,8 @@ namespace Analyze
             out << std::right << std::setw(5) << step.users << "  "
                 << std::setw(5) << std::fixed << std::setprecision(1) << step.rps << "  "
                 << error_color << std::setw(7) << std::setprecision(2) << step.error_pct << Colors::RESET << "  "
-                << std::setw(4) << (step.deadline_missed ? "late" : "") << "  "
+                << (step.deadline_missed ? Colors::YELLOW : "") << std::setw(4)
+                << (step.deadline_missed ? "late" : "") << Colors::RESET << "  "
                 << std::setw(6) << std::setprecision(1) << step.p95_ms << "  "
                 << std::setw(9) << std::setprecision(2) << step.server_cores << "  "
                 << std::setw(9) << std::setprecision(2) << step.generator_cores << "  "
@@ -1026,16 +1042,12 @@ namespace Analyze
             Verdict stopped_by = Verdict::Ok;
             std::atomic<int> reserved_workers{0};
 
-            const auto error_limit_exceeded = [&](const Hit::HitResult &hit,
-                                                  bool ignore_late)
+            const auto error_limit_exceeded = [&](const Hit::HitResult &hit)
             {
-                std::uint64_t errors = hit.failed;
-                if (ignore_late)
-                    errors -= std::min(errors, hit.late_requests);
-                const std::uint64_t attempts = hit.completed + errors;
+                const std::uint64_t attempts = hit.completed + hit.failed;
                 if (attempts == 0)
-                    return !ignore_late || hit.late_requests == 0;
-                const double error_pct = 100.0 * static_cast<double>(errors) /
+                    return true;
+                const double error_pct = 100.0 * static_cast<double>(hit.failed) /
                                          static_cast<double>(attempts);
                 return error_pct > limits.max_error_pct;
             };
@@ -1055,7 +1067,7 @@ namespace Analyze
                         stop_before_next_window = true;
                         break;
                     }
-                    if (index != 0 && error_limit_exceeded(prior.hit, true))
+                    if (index != 0 && error_limit_exceeded(prior.hit))
                     {
                         stopped_by = Verdict::Errors;
                         stop_before_next_window = true;
@@ -1139,7 +1151,7 @@ namespace Analyze
                     break;
                 if (runs.size() > 1 &&
                     run_ptr->run_finished.load(std::memory_order_acquire) &&
-                    error_limit_exceeded(run_ptr->hit, true))
+                    error_limit_exceeded(run_ptr->hit))
                 {
                     stopped_by = Verdict::Errors;
                     break;
@@ -1240,6 +1252,8 @@ namespace Analyze
             print_route_table(display, scenario, best, options.max_error_pct);
             for (const Step &step : steps)
                 print_step_route_errors(display, scenario, step);
+            for (const Step &step : steps)
+                print_step_late_routes(display, step);
             const std::string report = json_report(options, scenario, idle_cores, steps, good,
                 stopped_by, g_stop.load(std::memory_order_relaxed), generator_peak,
                 cpu_fit, cpu_model.median_fallback, memory_fit, best);

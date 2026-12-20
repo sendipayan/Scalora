@@ -284,11 +284,6 @@ namespace Hit
                                 ++route_stats.errors;
                                 failed_requests.fetch_add(1, std::memory_order_relaxed);
                             }
-                            else if (late)
-                            {
-                                ++route_stats.errors;
-                                failed_requests.fetch_add(1, std::memory_order_relaxed);
-                            }
                             else
                             {
                                 ++route_stats.success;
