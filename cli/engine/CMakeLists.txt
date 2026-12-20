@@ -58,7 +58,7 @@ target_link_libraries(scalora-engine
 )
 
 target_include_directories(scalora-engine PRIVATE
-    "${CMAKE_SOURCE_DIR}/../../third_party"
+    "${CMAKE_SOURCE_DIR}/src/third_party"
 )
 
 if(WIN32)

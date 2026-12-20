@@ -1,11 +1,8 @@
 # Scalora
 
-**Find out how many users your server can hold before it breaks.**
+**Stress test your local devlopment server and get real-time machine resource matrix through Scalora CLI.**
 
-Scalora is a command-line tool that watches a running server, measures how much memory and CPU it uses, and pushes load at it to find its limits. The goal is a plain-language answer to two questions every developer eventually asks:
-
-- *"I have 1 GB of RAM. How many users fit?"*
-- *"I expect 1,000 requests per second. What size server do I need?"*
+Scalora is a command-line tool that watches a running server, hits it with dummy users and shows the resource usage of your server through only monitoring the port you give.
 
 > **Only test servers you own or have permission to test.** Sending heavy traffic to someone else's server can look like an attack and may be illegal.
 
